@@ -989,7 +989,9 @@ uint32_t capmt_content_hash(uint8_t *capmt, int len) {
 // Creates and sends the CAPMT with its first PMT and any packed partners
 int send_capmt(ca_device_t *d, SCAPMT *ca, uint8_t listmgmt, uint8_t reason,
                int force) {
-    uint8_t capmt[8192];
+    // Room for three packed programs of CAPMT_KEPT_ES_MAX bytes each;
+    // create_capmt() truncates anything longer
+    uint8_t capmt[4096];
     int spans[MAX_PMT_PER_CAPMT][2] = {};
     std::lock_guard<SMutex> lock(ca_dev_lock(d->id));
     memset(capmt, 0, sizeof(capmt));
@@ -3706,9 +3708,12 @@ void ca_match_reply(ca_session_t *s, int tag) {
 // writes session data to the CAM.
 int ca_write_spdu(ca_device_t *d, int session_number, unsigned char tag,
                   const void *data, size_t len, const void *apdu, size_t alen) {
-    unsigned char pkt[4096];
+    // tag, length (up to 3 bytes), data, session number, APDU
+    size_t size = 1 + 3 + len + 2 + alen;
+    auto spdu = std::make_unique_for_overwrite<unsigned char[]>(size);
+    unsigned char *pkt = spdu.get();
     unsigned char *ptr = pkt;
-    memset(pkt, 0xFF, sizeof(pkt));
+    memset(pkt, 0xFF, size);
     *ptr++ = tag;
     ptr += asn_1_encode(len + 2, ptr);
     if (data)
