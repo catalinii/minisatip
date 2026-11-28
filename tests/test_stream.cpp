@@ -808,12 +808,21 @@ int test_streams_full() {
         ASSERT(id >= 0, "streams_add failed before MAX_STREAMS");
         streams *s = get_sid(id);
         s->rtcp = s->rtcp_sock = s->sock = -1;
-        s->seq = 0;
     }
     ASSERT(streams_full(), "streams should be full");
     ASSERT(streams_add() == -1, "streams_add should fail when full");
+    get_sid(ids[0])->seq = 1234;
+    get_sid(ids[0])->rtime = 1;
     close_stream(ids[0]);
     ASSERT(!streams_full(), "streams should not be full after close");
+
+    // The freed slot is the only one: a new stream must not inherit its state
+    int id = streams_add();
+    ASSERT_EQUAL(id, ids[0], "streams_add did not reuse the freed slot");
+    streams *s = get_sid(id);
+    s->rtcp = s->rtcp_sock = s->sock = -1;
+    ASSERT_EQUAL(s->seq, 0, "RTP sequence number kept from the old stream");
+    ASSERT(s->rtime > 1, "read time kept from the old stream");
 
     return 0;
 }
