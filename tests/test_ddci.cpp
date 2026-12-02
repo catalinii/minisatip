@@ -3695,6 +3695,47 @@ int test_tables_close_device_mask() {
     return 0;
 }
 
+// EN 300 468 §5.2.4: EIT start_time is UTC MJD + 4-bit BCD HHMMSS.
+int test_ddci_create_eit_utc_bcd() {
+    const char *prev_tz = getenv("TZ");
+    std::string saved_tz = prev_tz ? prev_tz : "";
+    bool had_tz = prev_tz != nullptr;
+    setenv("TZ", "UTC-3", 1);
+    tzset();
+
+    // 2026-11-15 00:30:45 UTC (local 03:30:45) - 1h = 2026-11-14 23:30:45 UTC.
+    uint8_t eit[64] = {};
+    int len = ddci_create_eit_at(0x1234, eit, 3, static_cast<time_t>(1794702645));
+    // 2026-11-15 17:42:59 UTC - 1h = 2026-11-15 16:42:59 UTC.
+    uint8_t eit2[64] = {};
+    int len2 =
+        ddci_create_eit_at(0x1234, eit2, 4, static_cast<time_t>(1794764579));
+
+    if (had_tz)
+        setenv("TZ", saved_tz.c_str(), 1);
+    else
+        unsetenv("TZ");
+    tzset();
+
+    ASSERT(len > 25, "EIT section length");
+    uint16_t mjd = static_cast<uint16_t>((eit[17] << 8) | eit[18]);
+    ASSERT_EQUAL(mjd, 61358, "MJD uses UTC date across midnight");
+    ASSERT_EQUAL(eit[19], 0x23, "UTC hour 23 in BCD");
+    ASSERT_EQUAL(eit[20], 0x30, "UTC minute 30 in BCD");
+    ASSERT_EQUAL(eit[21], 0x45, "UTC second 45 in BCD");
+    ASSERT_EQUAL(eit[22], 0x24, "duration 24h BCD");
+    ASSERT_EQUAL(crc_32(eit + 1, len - 1), 0u, "EIT CRC valid");
+
+    ASSERT(len2 > 25, "second EIT section length");
+    uint16_t mjd2 = static_cast<uint16_t>((eit2[17] << 8) | eit2[18]);
+    ASSERT_EQUAL(mjd2, 61359, "second MJD uses UTC date");
+    ASSERT_EQUAL(eit2[19], 0x16, "UTC hour 16 in BCD");
+    ASSERT_EQUAL(eit2[20], 0x42, "UTC minute 42 in BCD");
+    ASSERT_EQUAL(eit2[21], 0x59, "UTC second 59 in BCD");
+    ASSERT_EQUAL(crc_32(eit2 + 1, len2 - 1), 0u, "second EIT CRC valid");
+    return 0;
+}
+
 int main() {
     opts.log = 65535 ^ LOG_LOCK ^ LOG_UTILS;
     opts.debug = 0;
@@ -3813,6 +3854,8 @@ int main() {
               "testing enigma open drops D before push");
     TEST_FUNC(test_tables_close_device_mask(),
               "testing tables_close_device CA mask");
+    TEST_FUNC(test_ddci_create_eit_utc_bcd(),
+              "testing ddci_create_eit UTC MJD and BCD start_time");
     pmts.destroy_all();
     filters.destroy_all();
     fflush(stdout);
