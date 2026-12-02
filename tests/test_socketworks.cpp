@@ -579,6 +579,7 @@ int test_flush_socket_deleted() {
     int sock_id = sockets_add(sp[0], NULL, -1, TYPE_TCP, NULL, NULL, NULL);
     ASSERT(sock_id >= 0, "sockets_add failed");
     sockets *ss = get_sockets(sock_id);
+    ASSERT(ss, "get_sockets failed");
     ss->flush_enqued_data = 1; // sockets_del() leaves it set
     sockets_del(sock_id);
     ASSERT_EQUAL(ss->flush_enqued_data, 1, "flag cleared, no stale flush");

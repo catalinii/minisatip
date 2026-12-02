@@ -2818,6 +2818,8 @@ int test_mmi_short_apdus_and_choice_bounds() {
 static void append_mmi_line(std::vector<uint8_t> &apdu,
                             std::initializer_list<uint8_t> bytes,
                             uint32_t tag = TAG_TEXT_LAST) {
+    // One allocation; growing from {0xFF} trips GCC 16 -Warray-bounds
+    apdu.reserve(apdu.size() + 4 + bytes.size());
     apdu.push_back(static_cast<uint8_t>((tag >> 16) & 0xFF));
     apdu.push_back(static_cast<uint8_t>((tag >> 8) & 0xFF));
     apdu.push_back(static_cast<uint8_t>(tag & 0xFF));
