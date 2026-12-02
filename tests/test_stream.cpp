@@ -504,6 +504,56 @@ int test_decode_transport_port_change_no_deadlock() {
     return 0;
 }
 
+// RTP must be sourced from the address the RTSP client connected to,
+// not the interface primary (#1597): RTSP on 127.0.0.2, RTP to .1.
+int test_decode_transport_uses_rtsp_local_ip() {
+    setup_test_env();
+
+    char loop2[] = "127.0.0.2";
+    int ls = tcp_listen(loop2, 0, 1);
+    ASSERT(ls > 0, "listen on 127.0.0.2 failed");
+    int port = get_sock_sport(ls);
+    ASSERT(port > 0, "listen port unknown");
+
+    int cli = socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT(cli >= 0, "client socket failed");
+    USockAddr srv;
+    ASSERT(fill_sockaddr(&srv, loop2, port, 1), "client addr failed");
+    ASSERT(connect(cli, &srv.sa, SOCKADDR_SIZE(srv)) == 0,
+           "client connect failed");
+    int srv_fd = accept(ls, NULL, NULL);
+    ASSERT(srv_fd >= 0, "accept failed");
+    close(ls);
+
+    sockets rtsp = {};
+    rtsp.enabled = 1;
+    rtsp.sock = srv_fd;
+    rtsp.id = 0;
+    rtsp.sid = -1;
+    rtsp.type = TYPE_RTSP;
+    rtsp.buf = (unsigned char *)"SETUP";
+
+    streams *sid =
+        setup_stream("?src=1&freq=11362&pol=h&sr=22000&pids=0", &rtsp);
+    ASSERT(sid != NULL, "setup_stream returned NULL");
+    auto saved_rtp = opts.start_rtp;
+    opts.start_rtp = 48100;
+    char host[] = "127.0.0.1";
+    ASSERT(decode_transport(&rtsp, "RTP/AVP;unicast;client_port=48200-48201",
+                            host, opts.start_rtp) == 0,
+           "transport failed");
+    char local[MAX_HOST] = "";
+    ASSERT(
+        !strcmp(get_sock_shost(sid->rsock, local, sizeof(local)), "127.0.0.2"),
+        "RTP sourced from RTSP address");
+    opts.start_rtp = saved_rtp;
+
+    close_stream(sid->sid);
+    close(cli);
+    close(srv_fd);
+    return 0;
+}
+
 int test_start_play_all_tuners_busy_returns_503() {
     setup_test_env();
 
@@ -1096,6 +1146,8 @@ int main() {
               "test read_http ignores an empty buffer");
     TEST_FUNC(test_decode_transport_port_change_no_deadlock(),
               "test decode_transport does not deadlock on a port change");
+    TEST_FUNC(test_decode_transport_uses_rtsp_local_ip(),
+              "test decode_transport sources RTP from the RTSP address");
 #ifndef DISABLE_SRT
     TEST_FUNC(test_flush_stream_srt_accounts_bw(),
               "test SRT flush_stream updates bw counters");

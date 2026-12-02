@@ -458,6 +458,19 @@ static int decode_transport_srt([[maybe_unused]] streams *sid,
 #endif
 }
 
+// True when both numeric addresses parse as the same IP family.
+static bool same_ip_family(const char *first, const char *second) {
+    struct in_addr a4, b4;
+    bool a_is_4 = inet_pton(AF_INET, first, &a4) == 1;
+    if (a_is_4 != (inet_pton(AF_INET, second, &b4) == 1))
+        return false;
+    if (a_is_4)
+        return true;
+    struct in6_addr a6, b6;
+    return inet_pton(AF_INET6, first, &a6) == 1 &&
+           inet_pton(AF_INET6, second, &b6) == 1;
+}
+
 int decode_transport(sockets *s, std::string_view arg, char *default_rtp,
                      int start_rtp) {
     char ra[50];
@@ -556,6 +569,17 @@ int decode_transport(sockets *s, std::string_view arg, char *default_rtp,
 
     if (sid->type == 0) {
         USockAddr sa;
+        char src_ip[MAX_HOST] = "";
+        // Unicast keeps --bind; multicast keeps the old path.
+        char *rtp_src = bind_dev_ip();
+        if (p.type != TYPE_MCAST && opts.bind)
+            rtp_src = opts.bind;
+        // Prefer RTSP-local over --bind: equal when --bind is specific,
+        // better for ANY/hostname, and fixes the no-flags case.
+        if (p.type != TYPE_MCAST && s->sock >= 0 &&
+            strcmp(get_sock_shost(s->sock, src_ip, sizeof(src_ip)), "none") &&
+            same_ip_family(src_ip, p.dest))
+            rtp_src = src_ip;
 
         sid->type = STREAM_RTSP_UDP;
         if (sid->rtcp_sock > 0 || sid->rtcp) {
@@ -564,9 +588,9 @@ int decode_transport(sockets *s, std::string_view arg, char *default_rtp,
             sid->rtcp = -1;
         }
 
-        if ((sid->rsock = udp_bind_connect(bind_dev_ip(),
-                                           opts.start_rtp + (sid->sid * 2),
-                                           p.dest, p.port, &sid->sa)) < 0)
+        if ((sid->rsock =
+                 udp_bind_connect(rtp_src, opts.start_rtp + (sid->sid * 2),
+                                  p.dest, p.port, &sid->sa)) < 0)
             LOG_AND_RETURN(-1,
                            "decode_transport failed: UDP connection on rtp "
                            "port to %s:%d failed",
@@ -581,9 +605,9 @@ int decode_transport(sockets *s, std::string_view arg, char *default_rtp,
             set_socket_send_buffer(sid->rsock, opts.output_buffer);
         set_socket_dscp(sid->rsock, IPTOS_DSCP_EF, 7);
 
-        if ((sid->rtcp = udp_bind_connect(bind_dev_ip(),
-                                          opts.start_rtp + (sid->sid * 2) + 1,
-                                          p.dest, p.port + 1, &sa)) < 1)
+        if ((sid->rtcp =
+                 udp_bind_connect(rtp_src, opts.start_rtp + (sid->sid * 2) + 1,
+                                  p.dest, p.port + 1, &sa)) < 1)
             LOG_AND_RETURN(
                 -1,
                 "decode_transport failed: UDP connection on rtcp port to "

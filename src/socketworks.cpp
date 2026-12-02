@@ -335,6 +335,18 @@ int udp_bind_connect(char *src, int sport, char *dest, int dport,
     int sock;
     char localhost[100];
     int family = fill_sockaddr(serv, dest, dport, opts.use_ipv4_only);
+    if (src && src[0]) {
+        USockAddr src_add;
+        // Skip a valid wrong-family source like tcp_connect_src does;
+        // a garbage source still fails in udp_bind below.
+        bool resolved = fill_sockaddr(&src_add, src, 0, family == AF_INET) ||
+                        fill_sockaddr(&src_add, src, 0, 0);
+        if (resolved && src_add.sa.sa_family != family) {
+            LOG("%s: ignoring source %s (family %d) for family %d socket",
+                __FUNCTION__, src, src_add.sa.sa_family, family);
+            src = NULL;
+        }
+    }
     sock = udp_bind(src, sport, family == AF_INET);
     if (sock < 0)
         return sock;
