@@ -103,15 +103,21 @@ constexpr std::array<int, 4> DDCI_TABLE_PIDS = {0, 1, 16, 20};
     return pid == 0 || pid == 17 || pid == 18;
 }
 
+// Single-owner SI table pids (CAT=1, TDT/TOT=20): never collide-remapped.
+[[nodiscard]] static constexpr bool ddci_is_owner_table_pid(int pid) {
+    return pid == 1 || pid == 20;
+}
+
 int find_ddci_pid(ddci_device_t *d, int pid) {
     int ddci_pid;
     if (pid < 0 || pid > 8191)
         LOG_AND_RETURN(-1, "pid %d invalid", pid);
 
     for (ddci_pid = pid; (ddci_pid & 0xFFFF) < 8191; ddci_pid++) {
-        // #1565: generated-PSI pids carry device tables only.
-        if (!ddci_is_generated_psi_pid(ddci_pid) &&
-            !get_ddci_pid(d, ddci_pid)) {
+        // #1565: reserve generated-PSI ({0,17,18}) and owner CAT/TDT ({1,20}).
+        bool reserved = ddci_is_generated_psi_pid(ddci_pid) ||
+                        (ddci_is_owner_table_pid(ddci_pid) && ddci_pid != pid);
+        if (!reserved && !get_ddci_pid(d, ddci_pid)) {
             return ddci_pid;
         }
     }
@@ -348,7 +354,40 @@ static void drop_orphan_emm(ddci_device_t *d, int ad) {
     }
 }
 
-int del_pmt_mapping_table(ddci_device_t *d, int ad, int pmt) {
+// Promotes a surviving active adapter onto ddpid 1 (CAT) and ddpid 20 (TDT).
+static int promote_cat_owner(ddci_device_t *d, int leaving_ad, int leaving_pmt) {
+    int next_owner = -1;
+    for (int i = 0; i < d->max_channels; i++) {
+        int id = d->pmt[i].id;
+        if (id < 0 || id == leaving_pmt)
+            continue;
+        SPMT *p = get_pmt(id);
+        if (p && p->adapter != leaving_ad) {
+            next_owner = p->adapter;
+            break;
+        }
+    }
+    if (next_owner < 0)
+        return -1;
+    d->has_cat_owner = true;
+    d->cat_owner = next_owner;
+    d->cat_processed = 0;
+    for (int i = 0; i < d->max_channels; i++) {
+        int id = d->pmt[i].id;
+        if (id < 0 || id == leaving_pmt)
+            continue;
+        SPMT *p = get_pmt(id);
+        if (p && p->adapter == next_owner) {
+            add_pid_mapping_table(next_owner, 1, id, d, 1);
+            add_pid_mapping_table(next_owner, 20, id, d, 1);
+        }
+    }
+    LOG("DDCI %d: promoted adapter %d to CAT/TDT owner", d->id, next_owner);
+    return next_owner;
+}
+
+static int del_pmt_mapping_table_impl(ddci_device_t *d, int ad, int pmt,
+                                      int *promoted_ad) {
     std::vector<int> to_del;
     for (const auto &u : d->mapping) {
         ddci_mapping_table_t *m = (ddci_mapping_table_t *)&u.second;
@@ -368,7 +407,18 @@ int del_pmt_mapping_table(ddci_device_t *d, int ad, int pmt) {
         d->mapping.erase(MAKE_KEY(ad, pid));
 
     drop_orphan_emm(d, ad);
+    if (d->has_cat_owner && d->cat_owner == ad && !has_pid_mapping(d, ad, 1)) {
+        d->has_cat_owner = false;
+        d->cat_processed = 0;
+        int next_owner = promote_cat_owner(d, ad, pmt);
+        if (promoted_ad)
+            *promoted_ad = next_owner;
+    }
     return 0;
+}
+
+int del_pmt_mapping_table(ddci_device_t *d, int ad, int pmt) {
+    return del_pmt_mapping_table_impl(d, ad, pmt, nullptr);
 }
 
 // Unmap this PMT's pids that the update dropped; shared entries stay
@@ -678,9 +728,16 @@ int ddci_process_pmt(adapter *ad, SPMT *pmt, int update) {
             mapped++;
     };
 
-    // Map mandatory PIDs: PAT maps to ddci 0 (dropped at push for
-    // the generated table); CAT/NIT/TDT collide-remap across tuners.
+    if (!d->has_cat_owner) {
+        d->has_cat_owner = true;
+        d->cat_owner = ad->id;
+    }
+
+    // Map mandatory PIDs: PAT maps to ddci 0; CAT(1) and TDT(20) bind
+    // exclusively to cat_owner (no ddpid 2/21 spill across tuners).
     for (const int pid : DDCI_TABLE_PIDS) {
+        if (ddci_is_owner_table_pid(pid) && d->cat_owner != ad->id)
+            continue;
         // NIT has no decrypt role: map it only when the source
         // already flows it, unlike CAT/TDT (catalinii 11-06).
         if (pid == 16 && !has_pid_mapping(d, pmt->adapter, pid) &&
@@ -822,10 +879,13 @@ int ddci_del_pmt(adapter *ad, SPMT *spmt) {
         __FUNCTION__, spmt->id, spmt->sid, spmt->sid, map_ddci_pid, map_ddci,
         spmt->name, was_registered, d->channels);
 
-    del_pmt_mapping_table(d, ad->id, pmt);
+    int promoted_ad = -1;
+    del_pmt_mapping_table_impl(d, ad->id, pmt, &promoted_ad);
     // update_pids dispatches to ca ops taking ca_dev_lock: holding
     // d->mutex across it would ABBA, so it stays unlocked (surfcu-5).
     lock.unlock();
+    if (promoted_ad >= 0)
+        update_pids(promoted_ad);
     update_pids(did);
     // Dump unlocked (same D->D nesting as the add path).
     dump_mapping_table();
@@ -2202,6 +2262,9 @@ int ddci_process_cat(int filter, unsigned char *b, int len, void *opaque) {
                        d->id);
 
     if (d->cat_processed || d->disable_cat) {
+        return 0;
+    }
+    if (d->has_cat_owner && f->adapter != d->cat_owner) {
         return 0;
     }
 
