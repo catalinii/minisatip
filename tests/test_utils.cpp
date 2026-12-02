@@ -99,14 +99,14 @@ int test_is_rtsp_response() {
     char header3[] = "RTSP/1.0 200 OK\r\nContent-Length: 4\r\n\r\ntest";
     char header4[] =
         "OPTIONS rtsp://1.2.3.4 RTSP/1.0\r\nContent-Length: 2\r\n\r\nbu";
-    ASSERT_EQUAL(1, is_rtsp_response(header1, sizeof(header1)),
-                 "Expected 1 for header1");
-    ASSERT_EQUAL(0, is_rtsp_response(header2, sizeof(header2)),
-                 "Expected 0 for header2");
-    ASSERT_EQUAL(1, is_rtsp_response(header3, sizeof(header3)),
-                 "Expected 1 for header3");
-    ASSERT_EQUAL(1, is_rtsp_request(header4, sizeof(header4)),
-                 "Expected1 for header4");
+    ASSERT_EQUAL(is_rtsp_response(header1, sizeof(header1)), 1,
+                 "response without a body");
+    ASSERT_EQUAL(is_rtsp_response(header2, sizeof(header2)), 0,
+                 "response still missing its body");
+    ASSERT_EQUAL(is_rtsp_response(header3, sizeof(header3)), 1,
+                 "response with its body");
+    ASSERT_EQUAL(is_rtsp_request(header4, sizeof(header4)), 1,
+                 "request with its body");
     return 0;
 }
 

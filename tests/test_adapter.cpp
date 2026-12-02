@@ -244,10 +244,10 @@ int test_tune_flushes_dvr_in_read_dmx() {
     tune(0, 0);
     ASSERT_EQUAL(2 * DVB_FRAME, s->rlen, "tune() wrote the DVR socket");
     read_dmx(s);
-    ASSERT_EQUAL(0, s->rlen, "the buffer from before the tune was kept");
-    ASSERT_EQUAL(0, ad.wait_transponder_id,
+    ASSERT_EQUAL(s->rlen, 0, "the buffer from before the tune was kept");
+    ASSERT_EQUAL(ad.wait_transponder_id, 0,
                  "data from before the tune was taken as the new transponder");
-    ASSERT_EQUAL(0, ad.drop_buffer, "the flush was not consumed");
+    ASSERT_EQUAL(ad.drop_buffer, 0, "the flush was not consumed");
 
     sockets_del(id);
     close(sp[1]);
@@ -655,7 +655,7 @@ int test_get_adapter_ccerrs() {
     ad.pids[2].cc_err = 70; // past the old summed pair
     ad.pids[3].flags = PID_STATE_INACTIVE;
     ad.pids[3].cc_err = 80; // inactive pids are skipped
-    ASSERT_EQUAL(81, get_adapter_ccerrs(0),
+    ASSERT_EQUAL(get_adapter_ccerrs(0), 81,
                  "ccerrs sums cc_err of all ACTIVE pids");
 
     // The web interface reads ad_ccerr from the adapter symbols.
@@ -666,10 +666,10 @@ int test_get_adapter_ccerrs() {
     ASSERT(cc != nullptr, "ad_ccerr is registered for the web interface");
     ASSERT(cc->type == VAR_FUNCTION_INT, "ad_ccerr is an int function var");
     get_data_int fun = reinterpret_cast<get_data_int>(cc->addr);
-    ASSERT_EQUAL(81, fun(0), "ad_ccerr reads get_adapter_ccerrs");
+    ASSERT_EQUAL(fun(0), 81, "ad_ccerr reads get_adapter_ccerrs");
 
     a[0] = nullptr;
-    ASSERT_EQUAL(0, get_adapter_ccerrs(0), "no adapter, no ccerrs");
+    ASSERT_EQUAL(get_adapter_ccerrs(0), 0, "no adapter, no ccerrs");
     a[0] = saved_a;
     return 0;
 }
@@ -690,7 +690,7 @@ int test_get_adapter_ccerrs2() {
     ad.pids[2].cc_err2 = 50; // past the old summed pair
     ad.pids[3].flags = PID_STATE_INACTIVE;
     ad.pids[3].cc_err2 = 60; // inactive pids are skipped
-    ASSERT_EQUAL(57, get_adapter_ccerrs2(0),
+    ASSERT_EQUAL(get_adapter_ccerrs2(0), 57,
                  "ccerrs2 sums cc_err2 of all ACTIVE pids");
 
     // The web interface reads ad_ccerr2 from the adapter symbols.
@@ -701,10 +701,10 @@ int test_get_adapter_ccerrs2() {
     ASSERT(cc2 != nullptr, "ad_ccerr2 is registered for the web interface");
     ASSERT(cc2->type == VAR_FUNCTION_INT, "ad_ccerr2 is an int function var");
     get_data_int fun = reinterpret_cast<get_data_int>(cc2->addr);
-    ASSERT_EQUAL(57, fun(0), "ad_ccerr2 reads get_adapter_ccerrs2");
+    ASSERT_EQUAL(fun(0), 57, "ad_ccerr2 reads get_adapter_ccerrs2");
 
     a[0] = nullptr;
-    ASSERT_EQUAL(0, get_adapter_ccerrs2(0), "no adapter, no ccerrs2");
+    ASSERT_EQUAL(get_adapter_ccerrs2(0), 0, "no adapter, no ccerrs2");
     a[0] = saved_a;
     return 0;
 }

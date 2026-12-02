@@ -30,10 +30,11 @@ static inline bool assert_equal_values(const A &lhs, const B &rhs,
 }
 #pragma GCC diagnostic pop
 
+// ASSERT_EQUAL(actual, expected, msg), the order nearly all tests use
 #define ASSERT_EQUAL(v1, v2, msg)                                              \
     if (intmax_t _ae_v1, _ae_v2;                                               \
         !assert_equal_values((v1), (v2), &_ae_v1, &_ae_v2))                    \
-    LOG_AND_RETURN(1, "%s:%d %s: Expected '%jd', got '%jd': %s", __FILE__,     \
+    LOG_AND_RETURN(1, "%s:%d %s: got '%jd', expected '%jd': %s", __FILE__,     \
                    __LINE__, __FUNCTION__, _ae_v1, _ae_v2, msg)
 
 #define writev(a, b, c) _writev(a, b, c)
