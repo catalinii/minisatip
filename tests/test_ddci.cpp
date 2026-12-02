@@ -157,7 +157,7 @@ SPMT *create_pmt(int ad, int sid, int pid1, int pid2, int caid1, int caid2) {
     SPMT *pmt = get_pmt(pmt_id);
     if (!pmt)
         return NULL;
-    pmt->pid = pmt_id * 1000;
+    pmt->pid = 1000 + pmt_id;
     pmt_add_stream_pid(pmt, pid1, 2, false, true);
     pmt_add_stream_pid(pmt, pid2, 6, true, false);
     pmt_add_caid(pmt, caid1, caid1, NULL, 0);
@@ -3695,6 +3695,88 @@ int test_tables_close_device_mask() {
     return 0;
 }
 
+// ISO 13818-1: PMT byte 5 sets reserved bits 0xC0 alongside current_next.
+int test_ddci_create_pmt_reserved_bits() {
+    ddci_device_t d0 = {};
+    adapter ad = {};
+    for (auto &slot : a)
+        slot = nullptr;
+    create_adapter(&ad, 8);
+    d0.id = 0;
+    d0.enabled = 1;
+    ddci_pmt_t dp = {};
+    dp.id = 0;
+    dp.ver = 3;
+    dp.pcr_pid = 601;
+    SPMT *pmt0 = create_pmt(8, 600, 601, 602, 0x100, 0x100);
+    uint8_t psi[1500];
+    int len = ddci_create_pmt(&d0, pmt0, psi, sizeof(psi), &dp);
+    ASSERT(len > 10, "PMT section expected");
+    ASSERT_EQUAL(psi[6] & 0xC1, 0xC1, "PMT version byte must set reserved 0xC1");
+    a[8] = nullptr;
+    return 0;
+}
+
+// A failed PID allocation must not leave a -1 tombstone in d->mapping.
+int test_add_pid_mapping_table_no_poison_on_full() {
+    ddci_device_t d = {};
+    d.id = 0;
+    d.enabled = 1;
+    // Occupy 8190 so find_ddci_pid(8190) fails without touching 0..8189.
+    ASSERT_EQUAL(add_pid_mapping_table(0, 8190, 1, &d, 0), 8190,
+                 "first mapping takes 8190");
+    ASSERT_EQUAL(add_pid_mapping_table(1, 8190, 2, &d, 0), -1,
+                 "no free ddci_pid above 8190");
+    ASSERT(d.mapping.count(MAKE_KEY(1, 8190)) == 0,
+           "failed mapping must not insert a -1 entry");
+    return 0;
+}
+
+// CAT parsing must stop before the 4-byte CRC and skip <32 / 0x1FFF EMMs.
+int test_process_cat_bounds_and_invalid_pids() {
+    ddci_device_t d = {};
+    d.id = 0;
+    d.enabled = 1;
+    memset(ddci_devices, 0, sizeof(ddci_devices));
+    ddci_devices[0] = &d;
+    SFilter *f = new SFilter();
+    f->flags = FILTER_CRC;
+    f->id = 0;
+    f->adapter = 0;
+    f->pid = 1;
+    f->next_filter = -1;
+    f->enabled = 1;
+    filters.slot(0) = f;
+
+    // Truncated buffer shorter than declared section_length: ignored.
+    uint8_t short_cat[] = {0x01, 0xb0, 0x0f, 0xff, 0xff, 0xc5, 0x00, 0x00,
+                           0x09, 0x04, 0x0b, 0x00};
+    ddci_process_cat(0, short_cat, static_cast<int>(sizeof(short_cat)), &d);
+    ASSERT_EQUAL(d.cat_processed, 0, "truncated CAT must be rejected");
+
+    // CRC starts with 0x09 0x04 (would look like a CA descriptor if OOB),
+    // and descriptors include bogus EMM PIDs 25 (<32) and 0x1FFF (null).
+    uint8_t cat[] = {
+        0x01, 0xb0, 0x1b, 0xff, 0xff, 0xc5, 0x00, 0x00, // 8B header, sec_len=27
+        0x09, 0x04, 0x0b, 0x00, 0xe0, 0x19,             // bogus PID 25 (<32)
+        0x09, 0x04, 0x0b, 0x00, 0xff, 0xff,             // bogus PID 0x1FFF
+        0x09, 0x04, 0x0b, 0x00, 0xe0, 0x32,             // valid PID 50
+        0x09, 0x04, 0x0b, 0x00,                         // 4B CRC starting 0x09
+    };
+    ddci_process_cat(0, cat, static_cast<int>(sizeof(cat)), &d);
+    ASSERT_EQUAL(d.cat_processed, 1, "valid CAT processed");
+    ASSERT(get_pid_mapping_allddci(0, 50) != -1, "valid EMM PID 50 mapped");
+    ASSERT_EQUAL(get_pid_mapping_allddci(0, 25), -1, "EMM PID < 32 skipped");
+    ASSERT_EQUAL(get_pid_mapping_allddci(0, 0x1FFF), -1,
+                 "null EMM PID 0x1FFF skipped");
+    ASSERT_EQUAL(d.emm_pids.size(), 1u, "CRC bytes not parsed as EMM");
+
+    delete filters[0];
+    filters.slot(0) = nullptr;
+    ddci_devices[0] = NULL;
+    return 0;
+}
+
 int main() {
     opts.log = 65535 ^ LOG_LOCK ^ LOG_UTILS;
     opts.debug = 0;
@@ -3813,6 +3895,12 @@ int main() {
               "testing enigma open drops D before push");
     TEST_FUNC(test_tables_close_device_mask(),
               "testing tables_close_device CA mask");
+    TEST_FUNC(test_ddci_create_pmt_reserved_bits(),
+              "testing ddci_create_pmt sets reserved 0xC1 bits");
+    TEST_FUNC(test_add_pid_mapping_table_no_poison_on_full(),
+              "testing failed PID map does not poison d->mapping");
+    TEST_FUNC(test_process_cat_bounds_and_invalid_pids(),
+              "testing CAT bounds and invalid EMM PID filtering");
     pmts.destroy_all();
     filters.destroy_all();
     fflush(stdout);
