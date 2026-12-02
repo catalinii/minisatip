@@ -570,9 +570,12 @@ int decode_transport(sockets *s, std::string_view arg, char *default_rtp,
     if (sid->type == 0) {
         USockAddr sa;
         char src_ip[MAX_HOST] = "";
-        // Source RTP from the address the client connected to: with
-        // several IPs on one interface ANY picks the primary one.
-        char *rtp_src = opts.bind ? opts.bind : bind_dev_ip();
+        // Unicast keeps --bind; multicast keeps the old path.
+        char *rtp_src = bind_dev_ip();
+        if (p.type != TYPE_MCAST && opts.bind)
+            rtp_src = opts.bind;
+        // Prefer RTSP-local over --bind: equal when --bind is specific,
+        // better for ANY/hostname, and fixes the no-flags case.
         if (p.type != TYPE_MCAST && s->sock >= 0 &&
             strcmp(get_sock_shost(s->sock, src_ip, sizeof(src_ip)), "none") &&
             same_ip_family(src_ip, p.dest))

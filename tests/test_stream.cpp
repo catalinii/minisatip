@@ -536,6 +536,7 @@ int test_decode_transport_uses_rtsp_local_ip() {
     streams *sid =
         setup_stream("?src=1&freq=11362&pol=h&sr=22000&pids=0", &rtsp);
     ASSERT(sid != NULL, "setup_stream returned NULL");
+    auto saved_rtp = opts.start_rtp;
     opts.start_rtp = 48100;
     char host[] = "127.0.0.1";
     ASSERT(decode_transport(&rtsp, "RTP/AVP;unicast;client_port=48200-48201",
@@ -545,6 +546,7 @@ int test_decode_transport_uses_rtsp_local_ip() {
     ASSERT(
         !strcmp(get_sock_shost(sid->rsock, local, sizeof(local)), "127.0.0.2"),
         "RTP sourced from RTSP address");
+    opts.start_rtp = saved_rtp;
 
     close_stream(sid->sid);
     close(cli);

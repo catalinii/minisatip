@@ -446,6 +446,46 @@ int test_bind_dev() {
     return 0;
 }
 
+// udp_bind_connect must skip a valid wrong-family source (ANY fallback)
+// and fail a garbage one, like tcp_connect_src does.
+int test_udp_bind_connect_src_family() {
+    int saved_ipv4 = opts.use_ipv4_only;
+    opts.use_ipv4_only = 0;
+    int v6fd = tcp_listen(NULL, 0, 0);
+    if (v6fd >= 0) {
+        int v6port = get_sock_sport(v6fd);
+        if (v6port > 0) {
+            USockAddr usa;
+            int fd = udp_bind_connect((char *)"127.0.0.1", 0, (char *)"::1",
+                                      v6port, &usa);
+            int family = -1;
+            if (fd >= 0) {
+                USockAddr local;
+                socklen_t len = sizeof(local);
+                if (getsockname(fd, &local.sa, &len) == 0)
+                    family = local.sa.sa_family;
+                close(fd);
+            }
+            ASSERT(family == AF_INET6,
+                   "IPv4 source on IPv6 dest must be skipped");
+        }
+        close(v6fd);
+    } else {
+        LOG("no IPv6 listener, skipping v6 family test");
+    }
+    opts.use_ipv4_only = 1;
+
+    USockAddr usa2;
+    int bad = udp_bind_connect((char *)"no-such-src-xyz.invalid", 0,
+                               (char *)"127.0.0.1", 9, &usa2);
+    if (bad >= 0)
+        close(bad);
+    ASSERT(bad < 0, "garbage source must fail");
+
+    opts.use_ipv4_only = saved_ipv4;
+    return 0;
+}
+
 #ifdef SO_BINDTODEVICE
 // Interposes libc getsockopt so socket_bind_dev_ok is testable without
 // root: only SO_BINDTODEVICE queries are faked, the rest are forwarded.
@@ -608,6 +648,8 @@ int main() {
               "testing the RTSP header search on a short FIFO");
     TEST_FUNC(test_socket_buffering(), "testing socket buffering and flushing");
     TEST_FUNC(test_bind_dev(), "testing bind-dev handling");
+    TEST_FUNC(test_udp_bind_connect_src_family(),
+              "testing udp_bind_connect source family handling");
 #ifdef SO_BINDTODEVICE
     TEST_FUNC(test_socket_bind_dev_ok_compare(),
               "testing bind-dev compare stops at NUL");
