@@ -169,6 +169,8 @@ int ddci_process_cat(int filter, unsigned char *b, int len, void *opaque);
 int ddci_create_pat(ddci_device_t *d, uint8_t *b);
 int ddci_add_psi(ddci_device_t *d, uint8_t *dst, int len, adapter *ad);
 int ddci_create_sdt(ddci_device_t *d, uint8_t *b);
+int ddci_create_eit(int sid, uint8_t *eit, int version);
+int ddci_create_eit_at(int sid, uint8_t *eit, int version, time_t now);
 int ddci_create_pmt(ddci_device_t *d, SPMT *pmt, uint8_t *new_pmt, int pmt_size,
                     ddci_pmt_t *dp);
 int get_pid_mapping_allddci(int ad, int pid, int *ddci_pid = nullptr);

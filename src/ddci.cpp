@@ -994,13 +994,18 @@ uint16_t YMDtoMJD(int Y, int M, int D) {
                                  (int)((M + 1 + L * 12) * 30.6001));
 }
 
+static constexpr uint8_t to_bcd(int v) {
+    return static_cast<uint8_t>(((v / 10) << 4) | (v % 10));
+}
+
 // Based on vdr implementation provided by Klaus Schmidinger
-int ddci_create_eit(int sid, uint8_t *eit, int version) {
-    // Make an event that starts one hour in the past
+int ddci_create_eit_at(int sid, uint8_t *eit, int version, time_t now) {
+    // EN 300 468 §5.2.4: start_time is UTC MJD + 4-bit BCD HHMMSS.
     struct tm tm_r;
-    time_t t =
-        time(NULL) - 3600; // let's have the event start one hour in the past
-    struct tm *tm = localtime_r(&t, &tm_r);
+    time_t t = now - 3600;
+    struct tm *tm = gmtime_r(&t, &tm_r);
+    if (!tm)
+        return 0;
     uint16_t MJD = YMDtoMJD(tm->tm_year, tm->tm_mon + 1, tm->tm_mday);
 
     uint8_t *p = eit;
@@ -1027,11 +1032,11 @@ int ddci_create_eit(int sid, uint8_t *eit, int version) {
     *p++ = 0x4E;       // last table id
     *p++ = 0x00;       // event id
     *p++ = 0x01;       // ...
-    copy16(p, 0, MJD); // start time
+    copy16(p, 0, MJD); // start time (UTC)
     p += 2;
-    *p++ = static_cast<uint8_t>(tm->tm_hour); // ...
-    *p++ = static_cast<uint8_t>(tm->tm_min);  // ...
-    *p++ = static_cast<uint8_t>(tm->tm_sec);  // ...
+    *p++ = to_bcd(tm->tm_hour);
+    *p++ = to_bcd(tm->tm_min);
+    *p++ = to_bcd(tm->tm_sec);
     *p++ = 0x24;        // duration (one day, should cover everything)
     *p++ = 0x00;        // ...
     *p++ = 0x00;        // ...
@@ -1057,6 +1062,10 @@ int ddci_create_eit(int sid, uint8_t *eit, int version) {
     p += 4;
 
     return static_cast<int>(p - eit);
+}
+
+int ddci_create_eit(int sid, uint8_t *eit, int version) {
+    return ddci_create_eit_at(sid, eit, version, time(NULL));
 }
 
 int safe_get_pid_mapping(ddci_device_t *d, int aid, int pid) {

@@ -3181,8 +3181,7 @@ int test_ddci_push_reserve_arm_burst() {
         for (int i = 0; i < 25; i++)
             bl_make_seq(&chunk[i * 188], NPKT + c * 25 + i);
         std::array<iovec, 1> cio = {{{chunk, sizeof(chunk)}}};
-        ASSERT(ddci_push_queue(&d, nullptr, 0, cio.data(), 1) ==
-               sizeof(chunk),
+        ASSERT(ddci_push_queue(&d, nullptr, 0, cio.data(), 1) == sizeof(chunk),
                "trickle chunk queued");
         bl_read_until_drained(&d, fds[0], out, 5000);
         ASSERT(bl_have(&d) == 0, "trickle chunk drained");
@@ -3695,6 +3694,48 @@ int test_tables_close_device_mask() {
     return 0;
 }
 
+// EN 300 468 §5.2.4: EIT start_time is UTC MJD + 4-bit BCD HHMMSS.
+int test_ddci_create_eit_utc_bcd() {
+    const char *prev_tz = getenv("TZ");
+    std::string saved_tz = prev_tz ? prev_tz : "";
+    bool had_tz = prev_tz != nullptr;
+    setenv("TZ", "UTC-3", 1);
+    tzset();
+
+    // 2026-11-15 00:30:45 UTC (local 03:30:45) - 1h = 2026-11-14 23:30:45 UTC.
+    uint8_t eit[64] = {};
+    int len =
+        ddci_create_eit_at(0x1234, eit, 3, static_cast<time_t>(1794702645));
+    // 2026-11-15 17:42:59 UTC - 1h = 2026-11-15 16:42:59 UTC.
+    uint8_t eit2[64] = {};
+    int len2 =
+        ddci_create_eit_at(0x1234, eit2, 4, static_cast<time_t>(1794764579));
+
+    if (had_tz)
+        setenv("TZ", saved_tz.c_str(), 1);
+    else
+        unsetenv("TZ");
+    tzset();
+
+    ASSERT(len > 25, "EIT section length");
+    uint16_t mjd = static_cast<uint16_t>((eit[17] << 8) | eit[18]);
+    ASSERT_EQUAL(mjd, 61358, "MJD uses UTC date across midnight");
+    ASSERT_EQUAL(eit[19], 0x23, "UTC hour 23 in BCD");
+    ASSERT_EQUAL(eit[20], 0x30, "UTC minute 30 in BCD");
+    ASSERT_EQUAL(eit[21], 0x45, "UTC second 45 in BCD");
+    ASSERT_EQUAL(eit[22], 0x24, "duration 24h BCD");
+    ASSERT_EQUAL(crc_32(eit + 1, len - 1), 0u, "EIT CRC valid");
+
+    ASSERT(len2 > 25, "second EIT section length");
+    uint16_t mjd2 = static_cast<uint16_t>((eit2[17] << 8) | eit2[18]);
+    ASSERT_EQUAL(mjd2, 61359, "second MJD uses UTC date");
+    ASSERT_EQUAL(eit2[19], 0x16, "UTC hour 16 in BCD");
+    ASSERT_EQUAL(eit2[20], 0x42, "UTC minute 42 in BCD");
+    ASSERT_EQUAL(eit2[21], 0x59, "UTC second 59 in BCD");
+    ASSERT_EQUAL(crc_32(eit2 + 1, len2 - 1), 0u, "second EIT CRC valid");
+    return 0;
+}
+
 // ISO 13818-1: PMT byte 5 sets reserved bits 0xC0 alongside current_next.
 int test_ddci_create_pmt_reserved_bits() {
     ddci_device_t d0 = {};
@@ -3712,7 +3753,8 @@ int test_ddci_create_pmt_reserved_bits() {
     uint8_t psi[1500];
     int len = ddci_create_pmt(&d0, pmt0, psi, sizeof(psi), &dp);
     ASSERT(len > 10, "PMT section expected");
-    ASSERT_EQUAL(psi[6] & 0xC1, 0xC1, "PMT version byte must set reserved 0xC1");
+    ASSERT_EQUAL(psi[6] & 0xC1, 0xC1,
+                 "PMT version byte must set reserved 0xC1");
     a[8] = nullptr;
     return 0;
 }
@@ -3749,8 +3791,8 @@ int test_process_cat_bounds_and_invalid_pids() {
     filters.slot(0) = f;
 
     // Truncated buffer shorter than declared section_length: ignored.
-    uint8_t short_cat[] = {0x01, 0xb0, 0x0f, 0xff, 0xff, 0xc5, 0x00, 0x00,
-                           0x09, 0x04, 0x0b, 0x00};
+    uint8_t short_cat[] = {0x01, 0xb0, 0x0f, 0xff, 0xff, 0xc5,
+                           0x00, 0x00, 0x09, 0x04, 0x0b, 0x00};
     ddci_process_cat(0, short_cat, static_cast<int>(sizeof(short_cat)), &d);
     ASSERT_EQUAL(d.cat_processed, 0, "truncated CAT must be rejected");
 
@@ -3895,6 +3937,8 @@ int main() {
               "testing enigma open drops D before push");
     TEST_FUNC(test_tables_close_device_mask(),
               "testing tables_close_device CA mask");
+    TEST_FUNC(test_ddci_create_eit_utc_bcd(),
+              "testing ddci_create_eit UTC MJD and BCD start_time");
     TEST_FUNC(test_ddci_create_pmt_reserved_bits(),
               "testing ddci_create_pmt sets reserved 0xC1 bits");
     TEST_FUNC(test_add_pid_mapping_table_no_poison_on_full(),
