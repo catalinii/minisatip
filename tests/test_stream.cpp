@@ -957,7 +957,7 @@ int test_read_rtsp_empty_buffer_ignored() {
     bool kept = false;
     ASSERT(run_empty_request(TYPE_RTSP, read_rtsp, &flags, &kept) == 0,
            "request helper failed");
-    ASSERT_EQUAL(0, flags, "empty buffer must not grow the socket buffer");
+    ASSERT_EQUAL(flags, 0, "empty buffer must not grow the socket buffer");
     ASSERT(kept, "empty buffer must leave the socket buffer alone");
     return 0;
 }
@@ -968,7 +968,7 @@ int test_read_http_empty_buffer_ignored() {
     bool kept = false;
     ASSERT(run_empty_request(TYPE_HTTP, read_http, &flags, &kept) == 0,
            "request helper failed");
-    ASSERT_EQUAL(0, flags, "empty buffer must not grow the socket buffer");
+    ASSERT_EQUAL(flags, 0, "empty buffer must not grow the socket buffer");
     ASSERT(kept, "empty buffer must leave the socket buffer alone");
     return 0;
 }

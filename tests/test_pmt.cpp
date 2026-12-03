@@ -241,8 +241,8 @@ int test_assemble_packet_adaptation() {
     f.id = 0;
     f.flags = FILTER_CRC;
     int data = assemble_packet(&f, ts_packet);
-    ASSERT_EQUAL(78, data, "asemble_packet failed when using adaptation")
-    ASSERT_EQUAL(0x02, f.data[0],
+    ASSERT_EQUAL(data, 78, "asemble_packet failed when using adaptation")
+    ASSERT_EQUAL(f.data[0], 0x02,
                  "asemble_packet failed when using adaptation on first byte")
     return 0;
 }
@@ -269,9 +269,9 @@ int test_assemble_packet() {
     f.id = 0;
     f.flags = 0;
     int data = assemble_packet(&f, ts_packet);
-    ASSERT_EQUAL(123, data, "asemble_packet failed without adaptation")
+    ASSERT_EQUAL(data, 123, "asemble_packet failed without adaptation")
     ASSERT_EQUAL(
-        0x80, f.data[0],
+        f.data[0], 0x80,
         "asemble_packet failed without adaptation failed on first byte")
     return 0;
 }
@@ -320,9 +320,9 @@ int test_assemble_multi_packet() {
                  "asemble_packet expected length 0 for the first packet")
     data = assemble_packet(&f, p2);
     printf("Got %d from assemble_packet\n", data);
-    ASSERT_EQUAL(264, data, "asemble_packet failed for multi-packet")
+    ASSERT_EQUAL(data, 264, "asemble_packet failed for multi-packet")
     ASSERT_EQUAL(
-        0x42, f.data[0],
+        f.data[0], 0x42,
         "asemble_packet failed without adaptation failed on first byte")
     return 0;
 }

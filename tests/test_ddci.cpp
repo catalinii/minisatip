@@ -1846,15 +1846,15 @@ int test_create_pmt() {
 
     // Verify stream PID descriptors
     int es_info_len = packet[38];
-    ASSERT_EQUAL(6, es_info_len, "es info length mismatch");
+    ASSERT_EQUAL(es_info_len, 6, "es info length mismatch");
     int ca_descriptor_type = packet[39];
-    ASSERT_EQUAL(0x09, ca_descriptor_type, "descriptor type mismatch");
+    ASSERT_EQUAL(ca_descriptor_type, 0x09, "descriptor type mismatch");
     int ca_descriptor_len = packet[40];
-    ASSERT_EQUAL(4, ca_descriptor_len, "descriptor length mismatch");
+    ASSERT_EQUAL(ca_descriptor_len, 4, "descriptor length mismatch");
     int ca_descriptor_caid = packet[41] * 256 + packet[42];
     int ca_descriptor_capid = (packet[43] & 0x1F) * 256 + packet[44];
-    ASSERT_EQUAL(0x0B00, ca_descriptor_caid, "descriptor CA system mismatch");
-    ASSERT_EQUAL(0x0573, ca_descriptor_capid, "descriptor CA PID mismatch");
+    ASSERT_EQUAL(ca_descriptor_caid, 0x0B00, "descriptor CA system mismatch");
+    ASSERT_EQUAL(ca_descriptor_capid, 0x0573, "descriptor CA PID mismatch");
 
     SPMT *new_pmt = get_pmt(pmt_add(0, 200, 200));
     ad.id = 0;
