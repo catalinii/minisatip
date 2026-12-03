@@ -3181,8 +3181,7 @@ int test_ddci_push_reserve_arm_burst() {
         for (int i = 0; i < 25; i++)
             bl_make_seq(&chunk[i * 188], NPKT + c * 25 + i);
         std::array<iovec, 1> cio = {{{chunk, sizeof(chunk)}}};
-        ASSERT(ddci_push_queue(&d, nullptr, 0, cio.data(), 1) ==
-               sizeof(chunk),
+        ASSERT(ddci_push_queue(&d, nullptr, 0, cio.data(), 1) == sizeof(chunk),
                "trickle chunk queued");
         bl_read_until_drained(&d, fds[0], out, 5000);
         ASSERT(bl_have(&d) == 0, "trickle chunk drained");
@@ -3705,7 +3704,8 @@ int test_ddci_create_eit_utc_bcd() {
 
     // 2026-11-15 00:30:45 UTC (local 03:30:45) - 1h = 2026-11-14 23:30:45 UTC.
     uint8_t eit[64] = {};
-    int len = ddci_create_eit_at(0x1234, eit, 3, static_cast<time_t>(1794702645));
+    int len =
+        ddci_create_eit_at(0x1234, eit, 3, static_cast<time_t>(1794702645));
     // 2026-11-15 17:42:59 UTC - 1h = 2026-11-15 16:42:59 UTC.
     uint8_t eit2[64] = {};
     int len2 =
@@ -3733,6 +3733,9 @@ int test_ddci_create_eit_utc_bcd() {
     ASSERT_EQUAL(eit2[20], 0x42, "UTC minute 42 in BCD");
     ASSERT_EQUAL(eit2[21], 0x59, "UTC second 59 in BCD");
     ASSERT_EQUAL(crc_32(eit2 + 1, len2 - 1), 0u, "second EIT CRC valid");
+    return 0;
+}
+
 // ISO 13818-1: PMT byte 5 sets reserved bits 0xC0 alongside current_next.
 int test_ddci_create_pmt_reserved_bits() {
     ddci_device_t d0 = {};
@@ -3750,7 +3753,8 @@ int test_ddci_create_pmt_reserved_bits() {
     uint8_t psi[1500];
     int len = ddci_create_pmt(&d0, pmt0, psi, sizeof(psi), &dp);
     ASSERT(len > 10, "PMT section expected");
-    ASSERT_EQUAL(psi[6] & 0xC1, 0xC1, "PMT version byte must set reserved 0xC1");
+    ASSERT_EQUAL(psi[6] & 0xC1, 0xC1,
+                 "PMT version byte must set reserved 0xC1");
     a[8] = nullptr;
     return 0;
 }
@@ -3787,8 +3791,8 @@ int test_process_cat_bounds_and_invalid_pids() {
     filters.slot(0) = f;
 
     // Truncated buffer shorter than declared section_length: ignored.
-    uint8_t short_cat[] = {0x01, 0xb0, 0x0f, 0xff, 0xff, 0xc5, 0x00, 0x00,
-                           0x09, 0x04, 0x0b, 0x00};
+    uint8_t short_cat[] = {0x01, 0xb0, 0x0f, 0xff, 0xff, 0xc5,
+                           0x00, 0x00, 0x09, 0x04, 0x0b, 0x00};
     ddci_process_cat(0, short_cat, static_cast<int>(sizeof(short_cat)), &d);
     ASSERT_EQUAL(d.cat_processed, 0, "truncated CAT must be rejected");
 
