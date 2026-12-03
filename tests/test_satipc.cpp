@@ -285,7 +285,7 @@ int test_satipc_reply_empty_buffer_ignored() {
     s->rlen = 0;
     s->flags = 0;
     satipc_reply(s);
-    ASSERT_EQUAL(0, s->flags, "empty buffer must not grow the socket buffer");
+    ASSERT_EQUAL(s->flags, 0, "empty buffer must not grow the socket buffer");
     ASSERT(s->buf == empty, "empty buffer must leave the socket buffer alone");
     sockets_del(id);
     close(sp[1]);

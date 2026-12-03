@@ -53,6 +53,7 @@
 #include <sys/types.h>
 #include <sys/ucontext.h>
 #include <syslog.h>
+#include <thread>
 #include <time.h>
 #include <unistd.h>
 #include <vector>
@@ -83,6 +84,10 @@ int get_enabled_pmts_for_ca(ca_device_t *d);
 int APP_MMI_handler(ca_session_t *session, int resource, uint8_t *buffer,
                     int len);
 int APP_CA_handler(ca_session_t *session, int resource, uint8_t *data, int len);
+void str2bin(uint8_t *dst, char *data, int len);
+ca_session_t *find_session_for_resource(ca_device_t *d, int resource);
+int ca_write_tpdu(ca_device_t *d, uint8_t tag, uint8_t *buf, size_t len);
+void init_algo_aes();
 
 ca_device_t d;
 
@@ -1396,6 +1401,32 @@ int test_ci_cert_verify_cb() {
     X509_free(leaf);
     ASSERT_EQUAL(results[0], 1, "leaf signed by the root verifies");
     ASSERT_EQUAL(results[1], 1, "root verifies");
+    return 0;
+}
+
+// A CAPMT over 4 KB is written whole
+int test_ca_large_capmt() {
+    ca_device_t dev;
+    memset(&dev, 0, sizeof(dev));
+    int fds[2];
+    ASSERT(pipe(fds) == 0, "pipe for SPDU writes");
+    dev.fd = fds[1];
+    dev.id = 66;
+    dev.mode = ca_mode::ENIGMA; // SPDUs go to dev.fd as they are
+    ca_session_t s{};
+    s.ca = &dev;
+    s.session_number = 1;
+    s.handler.name = "test";
+    std::vector<uint8_t> capmt(6000, 0x5A);
+    ASSERT_EQUAL(ca_write_apdu(&s, TAG_CA_PMT, capmt.data(), capmt.size()), 0,
+                 "large CAPMT written");
+    std::vector<uint8_t> out(8192);
+    ssize_t n = read(fds[0], out.data(), out.size());
+    // SPDU tag and length, session number, APDU tag, 3-byte length
+    ASSERT_EQUAL(n, 1 + 1 + 2 + 3 + 3 + 6000, "whole SPDU written");
+    ASSERT_EQUAL(out[static_cast<size_t>(n) - 1], 0x5A, "CAPMT tail intact");
+    close(fds[0]);
+    close(fds[1]);
     return 0;
 }
 
@@ -2818,6 +2849,8 @@ int test_mmi_short_apdus_and_choice_bounds() {
 static void append_mmi_line(std::vector<uint8_t> &apdu,
                             std::initializer_list<uint8_t> bytes,
                             uint32_t tag = TAG_TEXT_LAST) {
+    // One allocation; growing from {0xFF} trips GCC 16 -Warray-bounds
+    apdu.reserve(apdu.size() + 4 + bytes.size());
     apdu.push_back(static_cast<uint8_t>((tag >> 16) & 0xFF));
     apdu.push_back(static_cast<uint8_t>((tag >> 8) & 0xFF));
     apdu.push_back(static_cast<uint8_t>(tag & 0xFF));
@@ -3052,6 +3085,108 @@ int test_mmi_ring_eviction_and_teardown() {
     return 0;
 }
 
+// Forced -c CAIDs must survive ca_teardown(), while CAM-reported ones clear.
+int test_ca_teardown_preserves_forced_caids() {
+    ca_device_t dev{};
+    dev.id = 0;
+    dev.has_forced_caids = 1;
+    dev.caids = 2;
+    dev.caid[0] = 0x0664;
+    dev.caid[1] = 0x0B00;
+    ca_teardown(&dev);
+    ASSERT_EQUAL(dev.caids, 2, "forced CAIDs preserved across teardown");
+    ASSERT_EQUAL(dev.caid[0], 0x0664, "first forced CAID intact");
+
+    dev.has_forced_caids = 0;
+    ca_teardown(&dev);
+    ASSERT_EQUAL(dev.caids, 0, "non-forced CAIDs cleared on teardown");
+    return 0;
+}
+
+// A CI+ AES-128 key starting with 0x00 must still replay on PMT join.
+int test_dvbca_replays_ciplus_key_with_leading_zero() {
+    if (!get_op_for_algo(CA_ALGO_AES128_CBC))
+        init_algo_aes();
+    packing_cam_open();
+    memset(pcam->dev.key, 0, sizeof(pcam->dev.key));
+    memset(pcam->dev.iv, 0, sizeof(pcam->dev.iv));
+    pcam->dev.key[0][15] = 0x42; // leading zero, non-zero tail
+    pcam->dev.key[1][7] = 0x99;
+
+    SPMT *p = packing_program(0x2801);
+    ASSERT_EQUAL(dvbca_process_pmt(&pcam->ad, p, 0), 0, "PMT join succeeds");
+    drain_cam_pipe(pcam->fds[0]);
+
+    // send_cw() returns 1 ("already exist") when the key was already replayed.
+    ASSERT_EQUAL(send_cw(p->id, CA_ALGO_AES128_CBC, 0, pcam->dev.key[0],
+                         pcam->dev.iv[0], 3600, NULL),
+                 1, "even key with leading 0x00 replayed");
+    ASSERT_EQUAL(send_cw(p->id, CA_ALGO_AES128_CBC, 1, pcam->dev.key[1],
+                         pcam->dev.iv[1], 3600, NULL),
+                 1, "odd key with leading 0x00 replayed");
+    packing_cam_close();
+    return 0;
+}
+
+// Session slot 0 (wire session 1) must be found by find_session_for_resource.
+int test_find_session_for_resource_slot_zero() {
+    ca_device_t dev{};
+    dev.sessions[0].handler.resource = 0x00030041;
+    ASSERT(find_session_for_resource(&dev, 0x00030041) == &dev.sessions[0],
+           "session slot 0 found");
+    return 0;
+}
+
+// get_bin_from_nibble() must only accept hex digits 0-9, A-F, a-f.
+int test_str2bin_rejects_non_hex() {
+    char text[] = "0aF9gGzZ";
+    uint8_t out[4] = {0xFF, 0xFF, 0xFF, 0xFF};
+    str2bin(out, text, 8);
+    ASSERT_EQUAL(out[0], 0x0A, "0a decoded");
+    ASSERT_EQUAL(out[1], 0xF9, "F9 decoded");
+    ASSERT_EQUAL(out[2], 0x00, "gG rejected as 0");
+    ASSERT_EQUAL(out[3], 0x00, "zZ rejected as 0");
+    return 0;
+}
+
+// Transient EAGAIN on a non-blocking CA fd must retry until writable.
+int test_ca_write_tpdu_retries_eagain() {
+    int fds[2];
+    ASSERT_EQUAL(pipe(fds), 0, "pipe created");
+    int flags = fcntl(fds[1], F_GETFL, 0);
+    ASSERT(fcntl(fds[1], F_SETFL, flags | O_NONBLOCK) == 0, "non-blocking");
+
+    uint8_t fill[4096];
+    memset(fill, 0xAA, sizeof(fill));
+    while (write(fds[1], fill, sizeof(fill)) > 0) {
+    }
+    ASSERT(errno == EAGAIN || errno == EWOULDBLOCK, "pipe filled to EAGAIN");
+
+    ca_device_t dev{};
+    dev.id = 67;
+    dev.fd = fds[1];
+    dev.mode = ca_mode::DVB;
+    uint8_t payload[4] = {1, 2, 3, 4};
+
+    std::thread drainer([fd = fds[0]] {
+        usleep(10000);
+        uint8_t buf[4096];
+        while (true) {
+            struct pollfd pfd = {fd, POLLIN, 0};
+            if (poll(&pfd, 1, 20) <= 0)
+                break;
+            if (read(fd, buf, sizeof(buf)) <= 0)
+                break;
+        }
+    });
+    int rc = ca_write_tpdu(&dev, T_DATA_LAST, payload, sizeof(payload));
+    close(fds[1]);
+    drainer.join();
+    close(fds[0]);
+    ASSERT_EQUAL(rc, 0, "TPDU write succeeded after EAGAIN cleared");
+    return 0;
+}
+
 int main() {
     opts.log = 1;
     opts.debug = 255;
@@ -3163,6 +3298,7 @@ int main() {
               "testing keepalive failure counting");
     TEST_FUNC(test_ca_cmd_watchdog(), "testing command watchdog");
     TEST_FUNC(test_ci_cert_verify_cb(), "testing the CI+ certificate callback");
+    TEST_FUNC(test_ca_large_capmt(), "testing a CAPMT over 4 KB");
     TEST_FUNC(test_ca_read_tpdu_outcomes(), "testing TPDU read outcomes");
     TEST_FUNC(test_ca_read_enigma_removal(), "testing enigma removal close");
     TEST_FUNC(test_dvbca_init_dev_guards(), "testing init device guards");
@@ -3189,6 +3325,16 @@ int main() {
               "testing MMI menu with invalid text tag is rejected");
     TEST_FUNC(test_mmi_ring_eviction_and_teardown(),
               "testing MMI ring buffer eviction and ca_teardown clear");
+    TEST_FUNC(test_ca_teardown_preserves_forced_caids(),
+              "testing ca_teardown preserves forced -c CAIDs");
+    TEST_FUNC(test_dvbca_replays_ciplus_key_with_leading_zero(),
+              "testing CI+ key replay when first byte is 0x00");
+    TEST_FUNC(test_find_session_for_resource_slot_zero(),
+              "testing find_session_for_resource checks slot 0");
+    TEST_FUNC(test_str2bin_rejects_non_hex(),
+              "testing str2bin rejects non-hex characters");
+    TEST_FUNC(test_ca_write_tpdu_retries_eagain(),
+              "testing ca_write_tpdu retries transient EAGAIN");
     free_all_adapters();
     pmts.destroy_all();
     fflush(stdout);

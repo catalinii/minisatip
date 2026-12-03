@@ -241,8 +241,8 @@ int test_assemble_packet_adaptation() {
     f.id = 0;
     f.flags = FILTER_CRC;
     int data = assemble_packet(&f, ts_packet);
-    ASSERT_EQUAL(78, data, "asemble_packet failed when using adaptation")
-    ASSERT_EQUAL(0x02, f.data[0],
+    ASSERT_EQUAL(data, 78, "asemble_packet failed when using adaptation")
+    ASSERT_EQUAL(f.data[0], 0x02,
                  "asemble_packet failed when using adaptation on first byte")
     return 0;
 }
@@ -269,9 +269,9 @@ int test_assemble_packet() {
     f.id = 0;
     f.flags = 0;
     int data = assemble_packet(&f, ts_packet);
-    ASSERT_EQUAL(123, data, "asemble_packet failed without adaptation")
+    ASSERT_EQUAL(data, 123, "asemble_packet failed without adaptation")
     ASSERT_EQUAL(
-        0x80, f.data[0],
+        f.data[0], 0x80,
         "asemble_packet failed without adaptation failed on first byte")
     return 0;
 }
@@ -320,9 +320,9 @@ int test_assemble_multi_packet() {
                  "asemble_packet expected length 0 for the first packet")
     data = assemble_packet(&f, p2);
     printf("Got %d from assemble_packet\n", data);
-    ASSERT_EQUAL(264, data, "asemble_packet failed for multi-packet")
+    ASSERT_EQUAL(data, 264, "asemble_packet failed for multi-packet")
     ASSERT_EQUAL(
-        0x42, f.data[0],
+        f.data[0], 0x42,
         "asemble_packet failed without adaptation failed on first byte")
     return 0;
 }
@@ -348,15 +348,17 @@ int test_emulate_add_all_pids() {
                    .is_video = false,
                    .descriptors = {}};
     pmt->stream_pids.push_back(sp1);
+    pmt_add_caid(pmt, 0x0B00, 200, NULL, 0); // ECM pid
     ad.active_pmts = 1;
     ad.active_pmt[0] = 0;
     mark_pid_add(0, ad.id, 8192);
     mark_pid_add(1, ad.id, 8192);
     mark_pid_add(2, ad.id, 101);
     update_pids(ad.id);
-    int pids[] = {100, 0, 1, 16};
+    int pids[] = {100, 0, 1, 16, 200};
     for (auto pid : pids) {
         SPid *p = find_pid(ad.id, pid);
+        ASSERT(p, "emulate_add_all_pids did not add the pid");
         ASSERT_EQUAL(p->pid, pid, "emulate_add_all_pids failed");
         ASSERT_EQUAL(p->sid.count(0), 1,
                      "emulate_add_all_pids failed to set first stream");

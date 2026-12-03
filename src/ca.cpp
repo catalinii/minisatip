@@ -503,8 +503,8 @@ int dh_dhph_signature(uint8_t *out, uint8_t *nonce, uint8_t *dhph,
 int verify_cb(int ok, X509_STORE_CTX *ctx) {
     if (X509_STORE_CTX_get_error(ctx) == X509_V_ERR_CERT_NOT_YET_VALID) {
         time_t now = time(NULL);
-        struct tm *t = localtime(&now);
-        if (t->tm_year < 2015) {
+        struct tm tm_buf, *t = localtime_r(&now, &tm_buf);
+        if (t && t->tm_year < 2015) {
             LOG("seems our rtc is wrong - ignore!");
             return 1;
         }
@@ -663,10 +663,10 @@ static int get_bin_from_nibble(int in) {
     if ((in >= '0') && (in <= '9'))
         return in - 0x30;
 
-    if ((in >= 'A') && (in <= 'Z'))
+    if ((in >= 'A') && (in <= 'F'))
         return in - 0x41 + 10;
 
-    if ((in >= 'a') && (in <= 'z'))
+    if ((in >= 'a') && (in <= 'f'))
         return in - 0x61 + 10;
 
     LOG("fixme: unsupported chars in hostid");
@@ -839,7 +839,8 @@ void ca_teardown(ca_device_t *d) {
     OPENSSL_cleanse(d->sessions, sizeof(d->sessions));
     OPENSSL_cleanse(d->key, sizeof(d->key));
     OPENSSL_cleanse(d->iv, sizeof(d->iv));
-    d->caids = 0;
+    if (!d->has_forced_caids)
+        d->caids = 0;
     d->poll_fails = 0;
     d->datetime_next_send = 0;
     d->pending_tag = 0;
@@ -989,7 +990,9 @@ uint32_t capmt_content_hash(uint8_t *capmt, int len) {
 // Creates and sends the CAPMT with its first PMT and any packed partners
 int send_capmt(ca_device_t *d, SCAPMT *ca, uint8_t listmgmt, uint8_t reason,
                int force) {
-    uint8_t capmt[8192];
+    // Room for three packed programs of CAPMT_KEPT_ES_MAX bytes each;
+    // create_capmt() truncates anything longer
+    uint8_t capmt[4096];
     int spans[MAX_PMT_PER_CAPMT][2] = {};
     std::lock_guard<SMutex> lock(ca_dev_lock(d->id));
     memset(capmt, 0, sizeof(capmt));
@@ -1268,6 +1271,11 @@ static void restore_ci_link(ca_device_t *d, adapter *ad, int prev_linked) {
 
 void remove_pmt_from_device(ca_device_t *d, SPMT *pmt);
 
+static bool ca_has_key(const uint8_t (&key)[16]) {
+    return std::ranges::any_of(key, [](uint8_t b) { return b != 0; });
+}
+
+// Check full 16-byte key slot: valid AES-128 keys may start with 0x00.
 int dvbca_process_pmt(adapter *ad, SPMT *spmt, int update) {
     ca_device_t *d = ca_devices[ad->id];
     int pid, sid;
@@ -1369,10 +1377,10 @@ int dvbca_process_pmt(adapter *ad, SPMT *spmt, int update) {
         LOG_AND_RETURN(rc, "send_capmt failed");
     }
 
-    if (d->key[0][0])
+    if (ca_has_key(d->key[0]))
         send_cw(spmt->id, CA_ALGO_AES128_CBC, 0, d->key[0], d->iv[0], 3600,
                 NULL); // 1 hour
-    if (d->key[1][0])
+    if (ca_has_key(d->key[1]))
         send_cw(spmt->id, CA_ALGO_AES128_CBC, 1, d->key[1], d->iv[1], 3600,
                 NULL);
 
@@ -3489,7 +3497,7 @@ ca_session_t *new_session(ca_device_t *d, int resource) {
 
 ca_session_t *find_session_for_resource(ca_device_t *d, int resource) {
     int i;
-    for (i = 1; i < MAX_SESSIONS; i++)
+    for (i = 0; i < MAX_SESSIONS; i++)
         if (resource == d->sessions[i].handler.resource)
             return d->sessions + i;
     return NULL;
@@ -3548,16 +3556,42 @@ size_t asn_1_encode(size_t length, uint8_t *asn_1_array) {
     // never reached
 }
 
+// Bounded non-blocking CA write: retries EINTR and EAGAIN up to 50 ms.
+static ssize_t ca_write_fd(int fd, const void *buf, size_t len) {
+    int64_t deadline = -1;
+    for (;;) {
+        ssize_t written = write(fd, buf, len);
+        if (written != -1)
+            return written;
+        if (errno == EINTR)
+            continue;
+        if (errno != EAGAIN && errno != EWOULDBLOCK)
+            return -1;
+        int64_t now = getTick();
+        if (deadline < 0)
+            deadline = now + 50;
+        int64_t left = deadline - now;
+        if (left <= 0) {
+            errno = EAGAIN;
+            return -1;
+        }
+        struct pollfd pfd = {fd, POLLOUT, 0};
+        int prc = poll(&pfd, 1, static_cast<int>(left));
+        if (prc <= 0) {
+            if (prc < 0 && errno == EINTR)
+                continue;
+            errno = EAGAIN;
+            return -1;
+        }
+    }
+}
+
 // Enigma handles only session data, that's why the method just writes the SPDU
 // to the CA device For dvbca codepath, this wraps the session data into a TPDU
 // and sends it to the device.
 int ca_write_tpdu(ca_device_t *d, uint8_t tag, uint8_t *buf, size_t len) {
     if (ca_mode_is_enigma(d->mode)) {
-
-        ssize_t written;
-        do {
-            written = write(d->fd, buf, len);
-        } while (written == -1 && errno == EINTR);
+        ssize_t written = ca_write_fd(d->fd, buf, len);
         if (written != static_cast<ssize_t>(len)) {
             LOG("incomplete write to CA %d fd %d, expected %zu got %zd, "
                 "errno %d %s",
@@ -3620,10 +3654,7 @@ int ca_write_tpdu(ca_device_t *d, uint8_t tag, uint8_t *buf, size_t len) {
         hexdump("WRITE TPDU: ", p_data, i_size);
     }
 
-    ssize_t written;
-    do {
-        written = write(d->fd, p_data, static_cast<size_t>(i_size));
-    } while (written == -1 && errno == EINTR);
+    ssize_t written = ca_write_fd(d->fd, p_data, static_cast<size_t>(i_size));
     if (written != i_size) {
         int err = errno;
         LOG("incomplete write to CA %d fd %d, expected %td got %zd, errno %d "
@@ -3706,9 +3737,12 @@ void ca_match_reply(ca_session_t *s, int tag) {
 // writes session data to the CAM.
 int ca_write_spdu(ca_device_t *d, int session_number, unsigned char tag,
                   const void *data, size_t len, const void *apdu, size_t alen) {
-    unsigned char pkt[4096];
+    // tag, length (up to 3 bytes), data, session number, APDU
+    size_t size = 1 + 3 + len + 2 + alen;
+    auto spdu = std::make_unique_for_overwrite<unsigned char[]>(size);
+    unsigned char *pkt = spdu.get();
     unsigned char *ptr = pkt;
-    memset(pkt, 0xFF, sizeof(pkt));
+    memset(pkt, 0xFF, size);
     *ptr++ = tag;
     ptr += asn_1_encode(len + 2, ptr);
     if (data)

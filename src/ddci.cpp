@@ -125,6 +125,10 @@ int add_pid_mapping_table(int ad, int pid, int pmt, ddci_device_t *d,
         // Generated PSI maps to 0 (dropped at push for the device
         // tables); other pids collide-remap via find_ddci_pid.
         ddci_pid = ddci_is_generated_psi_pid(pid) ? 0 : find_ddci_pid(d, pid);
+        if (ddci_pid == -1)
+            LOG_AND_RETURN(
+                -1, "could not add pid %d and ad %d to the mapping table", pid,
+                ad);
         m = &d->mapping[MAKE_KEY(ad, pid)];
         m->ad = ad;
         m->pid = pid;
@@ -1095,7 +1099,7 @@ int ddci_create_pmt(ddci_device_t *d, SPMT *pmt, uint8_t *new_pmt, int pmt_size,
     start_pmt = b;
     copy16(b, 0, pmt->sid);
     b += 2;
-    *b++ = static_cast<uint8_t>((dp->ver << 1) | 0x01);
+    *b++ = static_cast<uint8_t>(0xC1 | ((dp->ver & 0x1F) << 1));
     *b++ = 0; // section number
     *b++ = 0; // last section number
     *b++ = static_cast<uint8_t>(0xE0 | ((dp->pcr_pid >> 8) & 0xFF)); // PCR PID
@@ -1211,7 +1215,7 @@ int ddci_create_pmt(ddci_device_t *d, SPMT *pmt, uint8_t *new_pmt, int pmt_size,
         LOGM("%s: PMT %d content changed, bumping ver %d -> %d", __FUNCTION__,
              pmt->id, dp->ver, (dp->ver + 1) & 0xF);
         dp->ver = (dp->ver + 1) & 0xF;
-        start_pmt[2] = static_cast<uint8_t>((dp->ver << 1) | 0x01);
+        start_pmt[2] = static_cast<uint8_t>(0xC1 | ((dp->ver & 0x1F) << 1));
         crc = crc_32(new_pmt + 1, b - new_pmt - 1);
     }
     dp->crc = crc;
@@ -2179,13 +2183,13 @@ fe_delivery_system_t ddci_delsys(int, int, fe_delivery_system_t *) {
 
 std::string ddci_name(int, int) { return ""; }
 
-int ddci_process_cat(int filter, unsigned char *b, int, void *opaque) {
+int ddci_process_cat(int filter, unsigned char *b, int len, void *opaque) {
     int cat_len = 0, cat_ver = 0, i, k, es_len = 0, add_cat = 1;
     int caid, capid;
     std::vector<int> emm_pids;
     ddci_device_t *d = (ddci_device_t *)opaque;
     SFilter *f = get_filter(filter);
-    if (!f)
+    if (!f || !b || len < 12)
         return 0;
 
     if (b[0] != 1)
@@ -2206,22 +2210,24 @@ int ddci_process_cat(int filter, unsigned char *b, int, void *opaque) {
 
     b += 8;
     LOG("CAT DDCI %d ver %d, len %d", d->id, cat_ver, cat_len);
-    if (cat_len > 1500) {
+    if (cat_len < 9 || cat_len > 1500 || cat_len + 3 > len) {
         return 0;
     }
 
-    // Parse all EMM PIDs from the table
-    for (i = 0, k = 0; i < cat_len - 4; i += es_len, k++) {
+    // Descriptors span cat_len minus 5 header bytes and 4 CRC bytes.
+    int desc_len = cat_len - 9;
+    for (i = 0, k = 0; i + 2 <= desc_len; i += es_len, k++) {
         es_len = b[i + 1] + 2;
-        if (b[i] != 9)
+        if (i + es_len > desc_len)
+            break;
+        if (b[i] != 9 || es_len < 6)
             continue;
 
         caid = b[i + 2] * 256 + b[i + 3];
         capid = (b[i + 4] & 0x1F) * 256 + b[i + 5];
         LOG("CAT pos %d caid %04X, pid %d", k, caid, capid);
-        // Table and generated-PSI pids always collide: a CAT
-        // claiming EMMs on them is broken SI, skip it.
-        if (ddci_is_table_pid(capid) || ddci_is_generated_psi_pid(capid))
+        // Reserved SI PIDs (< 32) and null PID (0x1FFF) are invalid EMMs.
+        if (capid < 32 || capid == 0x1FFF)
             continue;
 
         emm_pids.push_back(capid);
