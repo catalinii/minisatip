@@ -348,15 +348,17 @@ int test_emulate_add_all_pids() {
                    .is_video = false,
                    .descriptors = {}};
     pmt->stream_pids.push_back(sp1);
+    pmt_add_caid(pmt, 0x0B00, 200, NULL, 0); // ECM pid
     ad.active_pmts = 1;
     ad.active_pmt[0] = 0;
     mark_pid_add(0, ad.id, 8192);
     mark_pid_add(1, ad.id, 8192);
     mark_pid_add(2, ad.id, 101);
     update_pids(ad.id);
-    int pids[] = {100, 0, 1, 16};
+    int pids[] = {100, 0, 1, 16, 200};
     for (auto pid : pids) {
         SPid *p = find_pid(ad.id, pid);
+        ASSERT(p, "emulate_add_all_pids did not add the pid");
         ASSERT_EQUAL(p->pid, pid, "emulate_add_all_pids failed");
         ASSERT_EQUAL(p->sid.count(0), 1,
                      "emulate_add_all_pids failed to set first stream");

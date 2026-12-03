@@ -1498,6 +1498,16 @@ void emulate_add_all_pids(adapter *ad) {
                     __FUNCTION__, stream_pid.pid, sid);
                 mark_pid_add(sid, ad->id, stream_pid.pid);
             }
+
+            // The ECMs, for clients that descramble themselves
+            for (int k = 0; k < pmt->caids; k++) {
+                int ecm_pid = pmt->ca[k]->pid;
+                if (ecm_pid >= 8191 || pids.count(MAKE_KEY(ecm_pid, sid)))
+                    continue;
+                LOG("%s: adding ECM pid %d sid %d to emulate all pids",
+                    __FUNCTION__, ecm_pid, sid);
+                mark_pid_add(sid, ad->id, ecm_pid);
+            }
         }
 
         for (auto fpid : EMU_PIDS_ALL_ENFORCED_PIDS_LIST) {
