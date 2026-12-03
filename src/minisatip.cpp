@@ -625,6 +625,14 @@ void get_short_opts(char *short_opts, const struct option *long_opts) {
     *short_opts++ = 0;
 }
 
+// The asctime() layout plus a space, without asctime()'s shared buffer
+static void format_date(char *buf, size_t len, time_t t) {
+    struct tm tm_buf;
+    if (!localtime_r(&t, &tm_buf) ||
+        !strftime(buf, len, "%a %b %e %T %Y ", &tm_buf))
+        buf[0] = '\0';
+}
+
 void set_options(int argc, char *argv[]) {
     int opt;
     int is_log = 0;
@@ -1163,12 +1171,8 @@ void set_options(int argc, char *argv[]) {
     sprintf(opts.datetime_compile, "%s | %s", __DATE__, __TIME__);
 
     time(&opts.start_time);
-    struct tm *info;
-    info = localtime(&opts.start_time);
     opts.datetime_start = (char *)malloc(32);
-    sprintf(opts.datetime_start, "%s ", asctime(info));
-    opts.datetime_start[24] = ' ';
-    opts.datetime_start[25] = '\0';
+    format_date(opts.datetime_start, 32, opts.start_time);
 
     opts.datetime_current = (char *)malloc(32);
     sprintf(opts.datetime_current, "%s", " ");
@@ -1548,12 +1552,8 @@ int read_http(sockets *s) {
     s->rlen = 0;
 
     time_t now;
-    struct tm *info;
     time(&now);
-    info = localtime(&now);
-    sprintf(opts.datetime_current, "%s ", asctime(info));
-    opts.datetime_current[24] = ' ';
-    opts.datetime_current[25] = '\0';
+    format_date(opts.datetime_current, 32, now);
 
     int seconds = static_cast<int>(difftime(now, opts.start_time));
     int days = seconds / 60 / 60 / 24;
