@@ -81,6 +81,20 @@ typedef struct ddci_mapping_table {
     int pid_added = -1;
 } ddci_mapping_table_t;
 
+// One CA descriptor (tag 9) of a source CAT, raw bytes included.
+struct ddci_cat_desc {
+    int caid, pid;
+    std::vector<uint8_t> raw;
+    bool operator==(const ddci_cat_desc &) const = default;
+};
+
+// Last CAT seen on one adapter; the owner's arrives via its PID 1 mapping.
+struct ddci_cat_capture {
+    int filter{-1}; // own PID 1 filter, never on the owner
+    int ver{-1};
+    std::vector<ddci_cat_desc> desc;
+};
+
 typedef struct ddci_device {
     SMutex mutex;
     int enabled;
@@ -121,6 +135,7 @@ typedef struct ddci_device {
     int64_t last_kick{0}; // micro-kick clock, adapter thread only
     std::unordered_map<int, ddci_mapping_table_t> mapping;
     std::unordered_set<int> emm_pids; // MAKE_KEY(ad,pid), never swept
+    std::unordered_map<int, ddci_cat_capture> cats; // per adapter
     SFIFO fifo;
 } ddci_device_t;
 
@@ -168,6 +183,11 @@ int push_ts_to_adapter(ddci_device_t *d, adapter *ad, uint16_t *mapping);
 void set_pid_ts(unsigned char *b, int pid);
 int ddci_process_ts(adapter *ad, ddci_device_t *d);
 int ddci_process_cat(int filter, unsigned char *b, int len, void *opaque);
+// CA descriptors of a CAT section body (after the 8-byte header, no CRC).
+std::vector<ddci_cat_desc> ddci_parse_cat(const uint8_t *b, int desc_len);
+// Keeps ad's latest CAT and logs how it differs from the owner's.
+void ddci_store_cat(ddci_device_t *d, int ad, int ver,
+                    const std::vector<ddci_cat_desc> &desc);
 int ddci_create_pat(ddci_device_t *d, uint8_t *b);
 int ddci_add_psi(ddci_device_t *d, uint8_t *dst, int len, adapter *ad);
 int ddci_create_sdt(ddci_device_t *d, uint8_t *b);
