@@ -2647,6 +2647,106 @@ static void emm_fixture_reset() {
     ddci_devices[0] = NULL;
 }
 
+// Only tag-9 descriptors of 6+ bytes; a truncated tail ends the parse.
+int test_ddci_parse_cat() {
+    const uint8_t body[] = {0x09, 0x06, 0x06, 0x04, 0xE1, 0xF2, 0xAA,
+                            0xBB, 0x0A, 0x02, 0x11, 0x22, 0x09, 0x02,
+                            0x01, 0x00, 0x09, 0x04, 0x18, 0x8A, 0xE0,
+                            0x31, 0x09, 0x08, 0x01};
+    auto desc = ddci_parse_cat(body, sizeof(body));
+    ASSERT_EQUAL((int)desc.size(), 2, "two CA descriptors");
+    ASSERT_EQUAL(desc[0].caid, 0x0604, "first caid");
+    ASSERT_EQUAL(desc[0].pid, 0x1F2, "first EMM pid");
+    ASSERT_EQUAL((int)desc[0].raw.size(), 8, "private data kept");
+    ASSERT_EQUAL(desc[0].raw[6], 0xAA, "raw bytes copied");
+    ASSERT_EQUAL(desc[1].caid, 0x188A, "second caid");
+    ASSERT_EQUAL(desc[1].pid, 49, "second EMM pid");
+    return 0;
+}
+
+// A non-owner's CAT only fills the store; its filter follows ownership.
+int test_ddci_cat_store_lifecycle() {
+    ddci_device_t d = {};
+    ca_device_t ca = {};
+    adapter a0 = {}, a1 = {}, a2 = {};
+    SFilter *f = new SFilter();
+    create_adapter(&a0, 0);
+    create_adapter(&a1, 1);
+    create_adapter(&a2, 2);
+    emm_fixture(&d, &ca, f);
+
+    SPMT *p1 = create_pmt(1, 3600, 3601, 3602, 0x100, 0x100);
+    SPMT *p2 = create_pmt(2, 3700, 3701, 3702, 0x100, 0x100);
+    p1->pid = 1601;
+    p2->pid = 1602;
+    ASSERT_EQUAL(ddci_process_pmt(&a1, p1, 0), TABLES_RESULT_OK, "p1");
+    ASSERT_EQUAL(ddci_process_pmt(&a2, p2, 0), TABLES_RESULT_OK, "p2");
+    ASSERT(d.has_cat_owner && d.cat_owner == 1, "ad 1 owns CAT");
+    ASSERT(d.cats.count(1) == 0, "the owner gets no capture filter");
+    int fid = d.cats[2].filter;
+    SFilter *cf = get_filter(fid);
+    ASSERT(cf && cf->adapter == 2 && cf->pid == 1, "ad 2 watches PID 1");
+    ASSERT(find_pid(2, 1), "PID 1 requested on ad 2's tuner");
+    ASSERT_EQUAL(get_pid_mapping_allddci(2, 1), -1, "ad 2's CAT not mapped");
+
+    f->adapter = 1;
+    ddci_process_cat(0, emm_cat, sizeof(emm_cat), &d);
+    ASSERT(d.cats[1].ver == 2 && d.cats[1].desc.size() == 4, "owner stored");
+
+    // Same CAT but the last EMM pid 49 moves to 50 on ad 2's transponder.
+    uint8_t other[sizeof(emm_cat)];
+    memcpy(other, emm_cat, sizeof(other));
+    other[31] = 0x32;
+    ddci_process_cat(fid, other, sizeof(other), &d);
+    ASSERT(d.cats[2].desc.size() == 4 && d.cats[2].desc[3].pid == 50,
+           "ad 2's CAT stored");
+    ASSERT_EQUAL(get_pid_mapping_allddci(2, 50), -1, "ad 2 EMM not mapped");
+    ASSERT_EQUAL(get_pid_mapping_allddci(2, 48), -1, "ad 2 EMM not mapped");
+    ASSERT(get_pid_mapping_allddci(1, 49) != -1, "owner EMMs still mapped");
+
+    // Owner leaves: ad 2 is promoted, its capture filter goes, its CAT stays.
+    ddci_del_pmt(&a1, p1);
+    ASSERT(d.has_cat_owner && d.cat_owner == 2, "ad 2 promoted");
+    ASSERT(d.cats.count(1) == 0, "the leaving owner's CAT is dropped");
+    ASSERT_EQUAL(d.cats[2].filter, -1, "promoted owner loses its filter");
+    ASSERT(!get_filter(fid), "capture filter deleted");
+    ASSERT(d.cats[2].desc.size() == 4, "promoted owner's CAT kept");
+
+    ddci_del_pmt(&a2, p2);
+    ASSERT(d.cats.empty(), "store empty with the device idle");
+    ASSERT(d.mapping.empty(), "all mappings released");
+    emm_fixture_reset();
+    return 0;
+}
+
+// With -disable_cat no adapter gets a capture filter.
+int test_ddci_cat_store_disable_cat() {
+    ddci_device_t d = {};
+    ca_device_t ca = {};
+    adapter a0 = {}, a1 = {}, a2 = {};
+    SFilter *f = new SFilter();
+    create_adapter(&a0, 0);
+    create_adapter(&a1, 1);
+    create_adapter(&a2, 2);
+    emm_fixture(&d, &ca, f);
+    d.disable_cat = 1;
+
+    SPMT *p1 = create_pmt(1, 3800, 3801, 3802, 0x100, 0x100);
+    SPMT *p2 = create_pmt(2, 3900, 3901, 3902, 0x100, 0x100);
+    p1->pid = 1801;
+    p2->pid = 1802;
+    ASSERT_EQUAL(ddci_process_pmt(&a1, p1, 0), TABLES_RESULT_OK, "p1");
+    ASSERT_EQUAL(ddci_process_pmt(&a2, p2, 0), TABLES_RESULT_OK, "p2");
+    ASSERT(d.cats.count(2) == 0, "no capture filter for ad 2");
+    ASSERT(!find_pid(2, 1), "PID 1 not requested on ad 2");
+
+    ddci_del_pmt(&a2, p2);
+    ddci_del_pmt(&a1, p1);
+    ASSERT(d.mapping.empty(), "all mappings released");
+    emm_fixture_reset();
+    return 0;
+}
+
 // The CAT owner's EMM pids must leave with their adapter even when another
 // adapter holds slot 0, and promote the surviving adapter to own CAT/TDT.
 int test_emm_pids_leave_with_their_adapter() {
@@ -3976,6 +4076,11 @@ int main() {
               "testing that an initializing DDCI does not block the others");
     TEST_FUNC(test_ddci_least_used_device(),
               "testing that new channels go to the least used DDCI");
+    TEST_FUNC(test_ddci_parse_cat(), "testing CAT descriptor parsing");
+    TEST_FUNC(test_ddci_cat_store_lifecycle(),
+              "testing the per-adapter DDCI CAT store");
+    TEST_FUNC(test_ddci_cat_store_disable_cat(),
+              "testing no CAT capture with disable_cat");
     TEST_FUNC(test_emm_pids_leave_with_their_adapter(),
               "testing EMM pids leave with their adapter");
     TEST_FUNC(test_emm_pids_stay_while_their_adapter_has_a_pmt(),

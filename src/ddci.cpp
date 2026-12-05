@@ -386,8 +386,30 @@ static int promote_cat_owner(ddci_device_t *d, int leaving_ad, int leaving_pmt) 
     return next_owner;
 }
 
+// True while ad still holds a DDCI slot other than skip_pmt.
+static bool adapter_has_slot(ddci_device_t *d, int ad, int skip_pmt) {
+    for (int i = 0; i < d->max_channels; i++) {
+        int id = d->pmt[i].id;
+        SPMT *p = id >= 0 && id != skip_pmt ? get_pmt(id) : nullptr;
+        if (p && p->adapter == ad)
+            return true;
+    }
+    return false;
+}
+
+// Hands ad's capture filter to dead (deleted unlocked by the caller).
+static void drop_cat_filter(ddci_device_t *d, int ad, std::vector<int> *dead) {
+    auto it = d->cats.find(ad);
+    if (it == d->cats.end() || it->second.filter < 0)
+        return;
+    if (dead)
+        dead->push_back(it->second.filter);
+    it->second.filter = -1;
+}
+
 static int del_pmt_mapping_table_impl(ddci_device_t *d, int ad, int pmt,
-                                      int *promoted_ad) {
+                                      int *promoted_ad,
+                                      std::vector<int> *dead_filters) {
     std::vector<int> to_del;
     for (const auto &u : d->mapping) {
         ddci_mapping_table_t *m = (ddci_mapping_table_t *)&u.second;
@@ -407,10 +429,17 @@ static int del_pmt_mapping_table_impl(ddci_device_t *d, int ad, int pmt,
         d->mapping.erase(MAKE_KEY(ad, pid));
 
     drop_orphan_emm(d, ad);
+    if (!adapter_has_slot(d, ad, pmt)) {
+        drop_cat_filter(d, ad, dead_filters);
+        d->cats.erase(ad);
+    }
     if (d->has_cat_owner && d->cat_owner == ad && !has_pid_mapping(d, ad, 1)) {
         d->has_cat_owner = false;
         d->cat_processed = 0;
         int next_owner = promote_cat_owner(d, ad, pmt);
+        // The owner's CAT now comes via its PID 1 mapping.
+        if (next_owner >= 0)
+            drop_cat_filter(d, next_owner, dead_filters);
         if (promoted_ad)
             *promoted_ad = next_owner;
     }
@@ -418,7 +447,11 @@ static int del_pmt_mapping_table_impl(ddci_device_t *d, int ad, int pmt,
 }
 
 int del_pmt_mapping_table(ddci_device_t *d, int ad, int pmt) {
-    return del_pmt_mapping_table_impl(d, ad, pmt, nullptr);
+    std::vector<int> dead;
+    int rv = del_pmt_mapping_table_impl(d, ad, pmt, nullptr, &dead);
+    for (int f : dead)
+        del_filter(f);
+    return rv;
 }
 
 // Unmap this PMT's pids that the update dropped; shared entries stay
@@ -732,6 +765,10 @@ int ddci_process_pmt(adapter *ad, SPMT *pmt, int update) {
         d->has_cat_owner = true;
         d->cat_owner = ad->id;
     }
+    // Non-owners only watch their CAT for the store; nothing reaches the CAM.
+    if (d->cat_owner != ad->id && !d->disable_cat && d->cats[ad->id].filter < 0)
+        d->cats[ad->id].filter = add_filter(ad->id, 1, (void *)ddci_process_cat,
+                                            d, FILTER_ADD_REMOVE | FILTER_CRC);
 
     // Map mandatory PIDs: PAT maps to ddci 0; CAT(1) and TDT(20) bind
     // exclusively to cat_owner (no ddpid 2/21 spill across tuners).
@@ -880,10 +917,14 @@ int ddci_del_pmt(adapter *ad, SPMT *spmt) {
         spmt->name, was_registered, d->channels);
 
     int promoted_ad = -1;
-    del_pmt_mapping_table_impl(d, ad->id, pmt, &promoted_ad);
+    std::vector<int> dead_filters;
+    del_pmt_mapping_table_impl(d, ad->id, pmt, &promoted_ad, &dead_filters);
     // update_pids dispatches to ca ops taking ca_dev_lock: holding
     // d->mutex across it would ABBA, so it stays unlocked (surfcu-5).
     lock.unlock();
+    // del_filter may run update_pids, so it waits for the unlock too.
+    for (int f : dead_filters)
+        del_filter(f);
     if (promoted_ad >= 0)
         update_pids(promoted_ad);
     update_pids(did);
@@ -2243,8 +2284,67 @@ fe_delivery_system_t ddci_delsys(int, int, fe_delivery_system_t *) {
 
 std::string ddci_name(int, int) { return ""; }
 
+std::vector<ddci_cat_desc> ddci_parse_cat(const uint8_t *b, int desc_len) {
+    std::vector<ddci_cat_desc> out;
+    for (int i = 0, es_len = 0; i + 2 <= desc_len; i += es_len) {
+        es_len = b[i + 1] + 2;
+        if (i + es_len > desc_len)
+            break;
+        if (b[i] != 9 || es_len < 6)
+            continue;
+        out.push_back({b[i + 2] * 256 + b[i + 3],
+                       (b[i + 4] & 0x1F) * 256 + b[i + 5],
+                       std::vector<uint8_t>(b + i, b + i + es_len)});
+    }
+    return out;
+}
+
+// "caid:pid" of each descriptor in have that other lacks, for the diff log.
+static std::string cat_only_in(const std::vector<ddci_cat_desc> &have,
+                               const std::vector<ddci_cat_desc> &other) {
+    std::string out;
+    char buf[16];
+    for (const auto &x : have)
+        if (std::find(other.begin(), other.end(), x) == other.end()) {
+            snprintf(buf, sizeof(buf), " %04X:%d", x.caid, x.pid);
+            out += buf;
+        }
+    return out.empty() ? "-" : out.substr(1);
+}
+
+static void log_cat_diff(ddci_device_t *d, int ad) {
+    auto own = d->cats.find(d->cat_owner);
+    auto it = d->cats.find(ad);
+    if (!d->has_cat_owner || ad == d->cat_owner || own == d->cats.end() ||
+        own->second.ver < 0 || it == d->cats.end() || it->second.ver < 0 ||
+        it->second.desc == own->second.desc)
+        return;
+    LOG("DDCI %d: adapter %d CAT ver %d differs from owner %d ver %d: only "
+        "here %s, only on owner %s",
+        d->id, ad, it->second.ver, d->cat_owner, own->second.ver,
+        cat_only_in(it->second.desc, own->second.desc).c_str(),
+        cat_only_in(own->second.desc, it->second.desc).c_str());
+}
+
+void ddci_store_cat(ddci_device_t *d, int ad, int ver,
+                    const std::vector<ddci_cat_desc> &desc) {
+    auto &c = d->cats[ad];
+    if (c.ver == ver && c.desc == desc)
+        return;
+    c.ver = ver;
+    c.desc = desc;
+    LOG("DDCI %d: stored CAT ver %d from adapter %d, %zu CA descriptors", d->id,
+        ver, ad, desc.size());
+    if (ad != d->cat_owner) {
+        log_cat_diff(d, ad);
+        return;
+    }
+    for (const auto &[other, _] : d->cats)
+        log_cat_diff(d, other);
+}
+
 int ddci_process_cat(int filter, unsigned char *b, int len, void *opaque) {
-    int cat_len = 0, cat_ver = 0, i, k, es_len = 0, add_cat = 1;
+    int cat_len = 0, cat_ver = 0, add_cat = 1;
     int caid, capid;
     std::vector<int> emm_pids;
     ddci_device_t *d = (ddci_device_t *)opaque;
@@ -2261,6 +2361,14 @@ int ddci_process_cat(int filter, unsigned char *b, int len, void *opaque) {
         LOG_AND_RETURN(0, "DDCI %d no longer enabled, not processing CAT",
                        d->id);
 
+    cat_len = (b[1] & 0x0F) << 8 | b[2];
+    cat_ver = (b[5] & 0x3E) >> 1;
+    if (cat_len < 9 || cat_len > 1500 || cat_len + 3 > len) {
+        return 0;
+    }
+    auto desc = ddci_parse_cat(b + 8, cat_len - 9);
+    ddci_store_cat(d, f->adapter, cat_ver, desc);
+
     if (d->cat_processed || d->disable_cat) {
         return 0;
     }
@@ -2268,27 +2376,11 @@ int ddci_process_cat(int filter, unsigned char *b, int len, void *opaque) {
         return 0;
     }
 
-    cat_len = (b[1] & 0x0F) << 8 | b[2];
-    cat_ver = (b[5] & 0x3E) >> 1;
-
-    b += 8;
     LOG("CAT DDCI %d ver %d, len %d", d->id, cat_ver, cat_len);
-    if (cat_len < 9 || cat_len > 1500 || cat_len + 3 > len) {
-        return 0;
-    }
-
-    // Descriptors span cat_len minus 5 header bytes and 4 CRC bytes.
-    int desc_len = cat_len - 9;
-    for (i = 0, k = 0; i + 2 <= desc_len; i += es_len, k++) {
-        es_len = b[i + 1] + 2;
-        if (i + es_len > desc_len)
-            break;
-        if (b[i] != 9 || es_len < 6)
-            continue;
-
-        caid = b[i + 2] * 256 + b[i + 3];
-        capid = (b[i + 4] & 0x1F) * 256 + b[i + 5];
-        LOG("CAT pos %d caid %04X, pid %d", k, caid, capid);
+    for (size_t pos = 0; pos < desc.size(); pos++) {
+        caid = desc[pos].caid;
+        capid = desc[pos].pid;
+        LOG("CAT pos %zu caid %04X, pid %d", pos, caid, capid);
         // Reserved SI PIDs (< 32) and null PID (0x1FFF) are invalid EMMs.
         if (capid < 32 || capid == 0x1FFF)
             continue;
