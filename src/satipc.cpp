@@ -446,7 +446,15 @@ int satipc_close_rtsp(sockets *s) {
             // Don't close SRT socket, keep it for reuse
         }
 #endif
+        // A tune is waiting for the restart: open the next connection here,
+        // under the lock like satipc_tune() did, so it cannot overlap one
+        std::lock_guard<SMutex> lock(ad->mutex);
         satipc_close_rtsp_socket(ad, sip);
+        bool reopen = sip->restart_pending && ad->enabled;
+        sip->restart_pending = false;
+        // stays flagged for the retry of satipc_timeout() if it fails
+        if (reopen)
+            satipc_open_rtsp_socket(ad, sip, false);
     } else
         close_adapter_for_socket(s);
     return 0;
@@ -474,6 +482,14 @@ int satipc_timeout(sockets *s) {
     int sock_to_del = -1;
     {
         std::lock_guard<SMutex> lock(ad->mutex);
+        if (sip->restart_pending && getTick() - sip->restart_time > 5000) {
+            // the poller never closed the old socket, start over
+            LOG("satipc %d: the RTSP socket was not closed for 5 s, "
+                "reconnecting",
+                sip->id);
+            sip->restart_pending = false;
+            satipc_close_rtsp_socket(ad, sip);
+        }
         if (sip->rtsp_socket_closed) {
             // Claim the reopen so a concurrent timeout opens only once.
             sip->rtsp_socket_closed = false;
@@ -955,6 +971,7 @@ int satip_close_device(adapter *ad) {
         return 0;
 
     LOG("satip device %s:%d is closing", sip->sip, sip->sport);
+    sip->restart_pending = false;
     if (sip->state == SATIP_STATE_PLAY) {
         sip->state = SATIP_STATE_TEARDOWN;
         satipc_request(ad);
@@ -997,9 +1014,11 @@ int satip_standby_device(adapter *ad) {
     sip->lap = sip->ldp = 0;
     if (sip->restart_when_tune) {
         LOG("All stream closed, restarting satip adapter %d", sip->id);
-        // Force close the previous RTSP socket
+        // Force close the previous RTSP socket. The adapter lock is held
+        // here: the poller closes it, deleting would lock the socket after it.
         sip->restart_needed = true;
-        sockets_del(ad->sock);
+        sip->restart_pending = false; // no tune is waiting for it
+        sockets_force_close(ad->sock);
         sip->state = SATIP_STATE_DISCONNECTED;
     }
     return 0;
@@ -1882,7 +1901,7 @@ int satipc_request(adapter *ad) {
         sip->expect_reply, sip->want_tune, sip->last_cmd, sip->sent_transport,
         sip->rtsp_socket_closed);
 
-    if (sip->rtsp_socket_closed)
+    if (sip->rtsp_socket_closed || sip->restart_pending)
         return 0;
 
     if ((ad->tp.freq.value_or(0) == 0) &&
@@ -1983,22 +2002,27 @@ int satipc_tune(int aid, transponder *) {
     sip->lap = 0;
     sip->ldp = 0;
     if (sip->restart_when_tune) {
-        if (!sip->rtsp_socket_closed) {
+        if (!sip->rtsp_socket_closed && ad->sock >= 0) {
             LOG("Restart needed for satip adapter %d", sip->id);
-            // Force close the previous RTSP socket
             sip->state = SATIP_STATE_TEARDOWN;
             satipc_request(ad);
             sip->restart_needed = true;
-            sockets_del(ad->sock);
+            // Tune holds the adapter and stream locks and deleting the socket
+            // would lock it after them: the poller closes the old one and
+            // satipc_close_rtsp() starts the new one
+            sip->restart_pending = true;
+            sip->restart_time = getTick();
+            sockets_force_close(ad->sock);
             sip->state = SATIP_STATE_DISCONNECTED;
+        } else if (!sip->restart_pending) {
+            // Start a new rtsp socket
+            satipc_open_rtsp_socket(ad, sip,
+                                    false); // is_init=false for tune restart
         }
-        // Start a new rtsp socket
-        satipc_open_rtsp_socket(ad, sip,
-                                false); // is_init=false for tune restart
     }
     // if TEARDOWN has been already sent and session was destroyed, re-start the
     // session
-    if (sip->state == SATIP_STATE_INACTIVE)
+    if (sip->state == SATIP_STATE_INACTIVE && !sip->restart_pending)
         sip->state = SATIP_STATE_SETUP;
 
     return 0;

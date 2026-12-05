@@ -28,6 +28,7 @@ extern int satipc_commit(adapter *ad);
 extern int satipc_set_pid(adapter *ad, int pid);
 extern int satip_standby_device(adapter *ad);
 extern int satipc_open_device(adapter *ad);
+extern int satipc_close_rtsp(sockets *s);
 
 static const char *SETUP_OK =
     "RTSP/1.0 200 OK\r\nCSeq: 1\r\n"
@@ -576,6 +577,96 @@ int test_rtsp_timeout_restart_on_silent_server() {
     return 0;
 }
 
+// A restarting adapter (restart_when_tune) is tuned and put to standby with
+// the adapter lock held: the old RTSP socket must be left to the poller, as
+// deleting it takes the socket lock after the adapter lock.
+struct RestartFixture {
+    RtspFixture fx;
+    int dvr[2] = {-1, -1};
+    int dvr_id = -1;
+
+    int setup() {
+        if (fx.setup() || pipe(dvr))
+            return 1;
+        dvr_id = sockets_add(dvr[1], NULL, 0, TYPE_TCP, NULL,
+                             (socket_action)satipc_close_rtsp, NULL);
+        if (dvr_id < 0)
+            return 1;
+        fx.ad.sock = dvr_id;
+        fx.sip.restart_when_tune = true;
+        fx.sip.state = SATIP_STATE_PLAY;
+        // reconnecting fails at once: nothing listens on port 1
+        strcpy(fx.sip.sip, "127.0.0.1");
+        fx.sip.sport = 1;
+        return 0;
+    }
+    void teardown() {
+        sockets_del(dvr_id);
+        close(dvr[0]);
+        fx.teardown();
+    }
+};
+
+int test_rtsp_restart_tune_leaves_close_to_poller() {
+    RestartFixture rf;
+    if (rf.setup())
+        return 1;
+    RtspFixture &fx = rf.fx;
+
+    satipc_tune(0, &fx.ad.tp);
+    sockets *old = get_sockets(rf.dvr_id);
+    ASSERT(old && old->enabled, "tune must not delete the socket itself");
+    ASSERT(old->force_close, "tune must ask the poller to close the socket");
+    ASSERT(fx.sip.restart_pending && fx.sip.restart_needed,
+           "tune must flag the restart");
+    ASSERT(fx.sip.state == SATIP_STATE_DISCONNECTED,
+           "tune must disconnect the old session");
+    ASSERT(fx.ad.sock == rf.dvr_id, "the old socket stays until it is closed");
+
+    // nothing is sent on the old connection meanwhile
+    char junk[256];
+    while (read(fx.pipefd[0], junk, sizeof(junk)) > 0)
+        ;
+    satipc_commit(&fx.ad);
+    ASSERT(read(fx.pipefd[0], junk, sizeof(junk)) <= 0,
+           "no request while the restart is pending");
+
+    // the poller closes it, the close callback opens the next connection
+    sockets_del(rf.dvr_id);
+    ASSERT(!fx.sip.restart_pending && !fx.sip.restart_needed,
+           "the close callback must finish the restart");
+    ASSERT(fx.ad.sock == -1, "the old socket must be gone");
+    ASSERT(fx.sip.rtsp_socket_closed,
+           "a failed reconnect must stay flagged for the retry");
+
+    rf.teardown();
+    return 0;
+}
+
+int test_rtsp_restart_standby_leaves_close_to_poller() {
+    RestartFixture rf;
+    if (rf.setup())
+        return 1;
+    RtspFixture &fx = rf.fx;
+    fx.sip.restart_pending = true; // a tune was waiting for the restart
+
+    satip_standby_device(&fx.ad);
+    sockets *old = get_sockets(rf.dvr_id);
+    ASSERT(old && old->enabled, "standby must not delete the socket itself");
+    ASSERT(old->force_close, "standby must ask the poller to close it");
+    ASSERT(!fx.sip.restart_pending,
+           "nothing may reconnect after the last stream closed");
+    ASSERT(fx.sip.restart_needed && fx.sip.state == SATIP_STATE_DISCONNECTED,
+           "standby must flag the restart and disconnect");
+
+    sockets_del(rf.dvr_id);
+    ASSERT(fx.ad.sock == -1 && fx.sip.rtsp_socket_closed,
+           "the close callback must reset the session without reconnecting");
+
+    rf.teardown();
+    return 0;
+}
+
 // A failed RTP setup must release the RTSP socket opened just before:
 // otherwise the fd and its tracking are orphaned on the next retry.
 int test_satipc_open_device_cleans_rtsp_on_rtp_failure() {
@@ -949,6 +1040,11 @@ int main() {
               "test failed RTSP reopen stays flagged for retry");
     TEST_FUNC(test_rtsp_timeout_restart_on_silent_server(),
               "test silent server flags restart and disconnects");
+    TEST_FUNC(test_rtsp_restart_tune_leaves_close_to_poller(),
+              "test a restarting tune leaves the socket close to the poller");
+    TEST_FUNC(test_rtsp_restart_standby_leaves_close_to_poller(),
+              "test a restarting standby leaves the socket close to the "
+              "poller");
     TEST_FUNC(test_satipc_open_device_cleans_rtsp_on_rtp_failure(),
               "test failed open drops the RTSP socket and tracking");
 #ifndef DISABLE_SRT
