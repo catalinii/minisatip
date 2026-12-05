@@ -354,6 +354,13 @@ static void drop_orphan_emm(ddci_device_t *d, int ad) {
     }
 }
 
+// A (re)opened device has empty slots, so no adapter owns CAT/TDT yet.
+static void reset_cat_owner(ddci_device_t *d) {
+    d->has_cat_owner = false;
+    d->cat_owner = 0;
+    d->cat_processed = 0;
+}
+
 // Promotes a surviving active adapter onto ddpid 1 (CAT) and ddpid 20 (TDT).
 static int promote_cat_owner(ddci_device_t *d, int leaving_ad, int leaving_pmt) {
     int next_owner = -1;
@@ -372,6 +379,13 @@ static int promote_cat_owner(ddci_device_t *d, int leaving_ad, int leaving_pmt) 
     d->has_cat_owner = true;
     d->cat_owner = next_owner;
     d->cat_processed = 0;
+    // The generated PAT's TSID follows the owner, as set on the first PMT.
+    if (adapter *na = get_adapter(next_owner);
+        na && d->tid != na->transponder_id) {
+        d->tid = na->transponder_id;
+        d->ver = (d->ver + 1) & 0xF;
+        d->psi_changed = true;
+    }
     for (int i = 0; i < d->max_channels; i++) {
         int id = d->pmt[i].id;
         if (id < 0 || id == leaving_pmt)
@@ -2120,6 +2134,7 @@ static int ddci_open_enigma(adapter *ad, ddci_device_t *d) {
     d->last_pat = 0;
     d->psi_changed = false;
     d->tid = d->ver = d->sdt_ver = d->sdt_data_mask = 0;
+    reset_cat_owner(d);
     {
         // Same push_mutex as every other backlog user; d->mutex
         // outer here matches the queue's nesting, P stays a leaf.
@@ -2224,6 +2239,7 @@ int ddci_open_device(adapter *ad) {
     d->last_pat = 0;
     d->psi_changed = false;
     d->tid = d->ver = d->sdt_ver = d->sdt_data_mask = 0;
+    reset_cat_owner(d);
     {
         // Same push_mutex as every other backlog user; d->mutex
         // outer here matches the queue's nesting, P stays a leaf.
