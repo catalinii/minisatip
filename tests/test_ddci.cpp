@@ -3839,6 +3839,8 @@ int test_ddci_cat_tdt_single_owner_handover() {
     create_adapter(&a0, 0);
     create_adapter(&a1, 1);
     create_adapter(&a2, 2);
+    a1.transponder_id = 101;
+    a2.transponder_id = 202;
     emm_fixture(&d, &ca, f);
     d.max_channels = 3;
 
@@ -3862,6 +3864,7 @@ int test_ddci_cat_tdt_single_owner_handover() {
                  "secondary ad 2 does not spill CAT onto ddpid 2");
     ASSERT_EQUAL(get_pid_mapping_allddci(2, 20), -1,
                  "secondary ad 2 does not spill TDT onto ddpid 21");
+    ASSERT_EQUAL(d.tid, 101, "PAT TSID follows owner ad 1");
 
     // Non-owner CAT is ignored; owner CAT installs EMMs.
     f->adapter = 2;
@@ -3886,6 +3889,8 @@ int test_ddci_cat_tdt_single_owner_handover() {
     ddci_del_pmt(&a1, p1b);
     ASSERT(d.has_cat_owner && d.cat_owner == 2, "ad 2 promoted to owner");
     ASSERT_EQUAL(d.cat_processed, 0, "cat_processed reset for new owner");
+    ASSERT_EQUAL(d.tid, 202, "PAT TSID follows promoted ad 2");
+    ASSERT(d.psi_changed, "TSID change forces PAT");
     ASSERT(get_pid_mapping_allddci(2, 1, &dpid) == 0 && dpid == 1,
            "promoted ad 2 holds ddpid 1");
     ASSERT(get_pid_mapping_allddci(2, 20, &dpid) == 0 && dpid == 20,
@@ -3898,6 +3903,75 @@ int test_ddci_cat_tdt_single_owner_handover() {
     ASSERT(!d.has_cat_owner, "owner cleared when last adapter leaves");
     ASSERT(d.mapping.empty(), "all mappings released");
     emm_fixture_reset();
+    return 0;
+}
+
+// Once the last adapter leaves, the next PMT's adapter becomes the owner.
+int test_ddci_cat_owner_after_empty_device() {
+    ddci_device_t d = {};
+    ca_device_t ca = {};
+    adapter a0 = {}, a1 = {}, a2 = {};
+    SFilter *f = new SFilter();
+    create_adapter(&a0, 0);
+    create_adapter(&a1, 1);
+    create_adapter(&a2, 2);
+    emm_fixture(&d, &ca, f);
+
+    SPMT *p1 = create_pmt(1, 3400, 3401, 3402, 0x100, 0x100);
+    SPMT *p2 = create_pmt(2, 3500, 3501, 3502, 0x100, 0x100);
+    p1->pid = 1401;
+    p2->pid = 1402;
+
+    ASSERT_EQUAL(ddci_process_pmt(&a1, p1, 0), TABLES_RESULT_OK, "p1");
+    ASSERT(d.has_cat_owner && d.cat_owner == 1, "ad 1 owns CAT/TDT");
+    ddci_del_pmt(&a1, p1);
+    ASSERT(!d.has_cat_owner, "no owner on an empty device");
+
+    ASSERT_EQUAL(ddci_process_pmt(&a2, p2, 0), TABLES_RESULT_OK, "p2");
+    ASSERT(d.has_cat_owner && d.cat_owner == 2, "ad 2 becomes owner");
+    int dpid = -1;
+    ASSERT(get_pid_mapping_allddci(2, 1, &dpid) == 0 && dpid == 1,
+           "ad 2 holds ddpid 1");
+    ASSERT(get_pid_mapping_allddci(2, 20, &dpid) == 0 && dpid == 20,
+           "ad 2 holds ddpid 20");
+
+    ddci_del_pmt(&a2, p2);
+    ASSERT(d.mapping.empty(), "all mappings released");
+    emm_fixture_reset();
+    return 0;
+}
+
+// Reopening a DDCI clears its slots, so a stale CAT/TDT owner must go too.
+int test_ddci_open_resets_cat_owner() {
+    ddci_device_t d = {};
+    adapter ad = {};
+    d.id = 2;
+    d.ci_slot = -1;
+    d.has_cat_owner = true;
+    d.cat_owner = 5;
+    d.cat_processed = 1;
+    create_fifo(&d.fifo, DDCI_BUFFER);
+    create_fifo(&d.push_backlog, DDCI_PUSH_BACKLOG_MAX);
+    memset(ddci_devices, 0, sizeof(ddci_devices));
+    ddci_devices[2] = &d;
+    create_adapter(&ad, 2);
+    auto saved_enigma = opts.enigma;
+    opts.enigma = 0;
+
+    int rv = ddci_open_device(&ad);
+    bool reset = !d.has_cat_owner && d.cat_owner == 0 && d.cat_processed == 0;
+
+    if (ad.fe >= 0)
+        close(ad.fe);
+    if (ad.dvr >= 0)
+        close(ad.dvr);
+    free_fifo(&d.fifo);
+    free_fifo(&d.push_backlog);
+    ddci_devices[2] = nullptr;
+    a[2] = nullptr;
+    opts.enigma = saved_enigma;
+    ASSERT(rv == 0, "open succeeds");
+    ASSERT(reset, "open clears the CAT/TDT owner");
     return 0;
 }
 
@@ -4027,6 +4101,10 @@ int main() {
               "testing failed PID map does not poison d->mapping");
     TEST_FUNC(test_process_cat_bounds_and_invalid_pids(),
               "testing CAT bounds and invalid EMM PID filtering");
+    TEST_FUNC(test_ddci_cat_owner_after_empty_device(),
+              "testing a new CAT/TDT owner after the device empties");
+    TEST_FUNC(test_ddci_open_resets_cat_owner(),
+              "testing DDCI open clears the CAT/TDT owner");
     TEST_FUNC(test_ddci_cat_tdt_single_owner_handover(),
               "testing single-owner DDCI CAT/TDT reservation and handover");
     pmts.destroy_all();
