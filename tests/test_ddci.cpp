@@ -2647,8 +2647,8 @@ static void emm_fixture_reset() {
     ddci_devices[0] = NULL;
 }
 
-// The CAT comes in on adapter 2 while slot 0 holds adapter 1's PMT: the EMM
-// pids must not outlive adapter 2, or every later CAT is skipped.
+// The CAT owner's EMM pids must leave with their adapter even when another
+// adapter holds slot 0, and promote the surviving adapter to own CAT/TDT.
 int test_emm_pids_leave_with_their_adapter() {
     ddci_device_t d = {};
     ca_device_t ca = {};
@@ -2663,30 +2663,41 @@ int test_emm_pids_leave_with_their_adapter() {
     SPMT *pb = create_pmt(2, 2200, 2201, 2202, 0x100, 0x100);
     SPMT *pc = create_pmt(3, 2300, 2301, 2302, 0x100, 0x100);
 
-    ASSERT(ddci_process_pmt(&a1, pa, 0) == TABLES_RESULT_OK, "PMT a on DDCI");
+    // Adapter 2 claims slot 0 and CAT ownership; adapter 1 joins slot 1.
     ASSERT(ddci_process_pmt(&a2, pb, 0) == TABLES_RESULT_OK, "PMT b on DDCI");
-    ASSERT(d.pmt[0].id == pa->id, "adapter 1's PMT holds slot 0");
+    ASSERT(ddci_process_pmt(&a1, pa, 0) == TABLES_RESULT_OK, "PMT a on DDCI");
+    ASSERT(d.has_cat_owner && d.cat_owner == 2, "adapter 2 owns CAT");
     f->adapter = 2;
     ddci_process_cat(0, emm_cat, sizeof(emm_cat), &d);
     ASSERT(get_pid_mapping_allddci(2, 48) != -1, "EMM pid mapped for ad 2");
 
+    // Adapter 2 leaves: its EMMs go and adapter 1 is promoted to CAT owner.
     ddci_del_pmt(&a2, pb);
     ASSERT(get_pid_mapping_allddci(2, 48) == -1,
            "adapter 2 is gone, so are its EMM pids");
     ASSERT(d.emm_pids.empty(), "no EMM pid tracked");
+    ASSERT(d.has_cat_owner && d.cat_owner == 1, "adapter 1 promoted to owner");
+
+    // Adapter 3 takes slot 0 while adapter 1 (slot 1) owns CAT and EMMs.
+    ASSERT(ddci_process_pmt(&a3, pc, 0) == TABLES_RESULT_OK, "PMT c on DDCI");
+    ASSERT(d.pmt[0].id == pc->id, "adapter 3 holds slot 0");
     f->adapter = 1;
     ddci_process_cat(0, emm_cat, sizeof(emm_cat), &d);
     ASSERT(get_pid_mapping_allddci(1, 48) != -1,
-           "adapter 1's next CAT section takes the EMM pids");
-    ddci_del_pmt(&a1, pa);
-    ASSERT(d.mapping.empty(), "nothing left mapped");
+           "adapter 1's CAT takes the EMM pids while slot 0 is adapter 3");
 
-    ASSERT(ddci_process_pmt(&a3, pc, 0) == TABLES_RESULT_OK, "PMT c on DDCI");
+    // Adapter 1 leaves: its EMMs leave too and adapter 3 is promoted.
+    ddci_del_pmt(&a1, pa);
+    ASSERT(get_pid_mapping_allddci(1, 48) == -1,
+           "adapter 1 is gone, so are its EMM pids");
+    ASSERT(d.has_cat_owner && d.cat_owner == 3, "adapter 3 promoted to owner");
     f->adapter = 3;
     ddci_process_cat(0, emm_cat, sizeof(emm_cat), &d);
     ASSERT(get_pid_mapping_allddci(3, 48) != -1,
-           "the next CAT maps the EMM pids again");
+           "the promoted owner's CAT maps EMM pids again");
     ddci_del_pmt(&a3, pc);
+    ASSERT(d.mapping.empty(), "nothing left mapped");
+    ASSERT(!d.has_cat_owner, "owner cleared when idle");
     emm_fixture_reset();
     return 0;
 }
@@ -3819,6 +3830,77 @@ int test_process_cat_bounds_and_invalid_pids() {
     return 0;
 }
 
+// Secondary tuners must not spill CAT/TDT onto ddpid 2/21; leaving promotes.
+int test_ddci_cat_tdt_single_owner_handover() {
+    ddci_device_t d = {};
+    ca_device_t ca = {};
+    adapter a0 = {}, a1 = {}, a2 = {};
+    SFilter *f = new SFilter();
+    create_adapter(&a0, 0);
+    create_adapter(&a1, 1);
+    create_adapter(&a2, 2);
+    emm_fixture(&d, &ca, f);
+    d.max_channels = 3;
+
+    SPMT *p1a = create_pmt(1, 3100, 3101, 3102, 0x100, 0x100);
+    SPMT *p1b = create_pmt(1, 3200, 3201, 3202, 0x100, 0x100);
+    SPMT *p2 = create_pmt(2, 3300, 3301, 3302, 0x100, 0x100);
+    p1a->pid = 1301;
+    p1b->pid = 1302;
+    p2->pid = 1303;
+
+    ASSERT_EQUAL(ddci_process_pmt(&a1, p1a, 0), TABLES_RESULT_OK, "p1a");
+    ASSERT_EQUAL(ddci_process_pmt(&a1, p1b, 0), TABLES_RESULT_OK, "p1b");
+    ASSERT_EQUAL(ddci_process_pmt(&a2, p2, 0), TABLES_RESULT_OK, "p2");
+
+    int dpid = -1;
+    ASSERT(get_pid_mapping_allddci(1, 1, &dpid) == 0 && dpid == 1,
+           "owner ad 1 holds ddpid 1");
+    ASSERT(get_pid_mapping_allddci(1, 20, &dpid) == 0 && dpid == 20,
+           "owner ad 1 holds ddpid 20");
+    ASSERT_EQUAL(get_pid_mapping_allddci(2, 1), -1,
+                 "secondary ad 2 does not spill CAT onto ddpid 2");
+    ASSERT_EQUAL(get_pid_mapping_allddci(2, 20), -1,
+                 "secondary ad 2 does not spill TDT onto ddpid 21");
+
+    // Non-owner CAT is ignored; owner CAT installs EMMs.
+    f->adapter = 2;
+    ddci_process_cat(0, emm_cat, sizeof(emm_cat), &d);
+    ASSERT_EQUAL(d.cat_processed, 0, "non-owner CAT ignored");
+    ASSERT_EQUAL(get_pid_mapping_allddci(2, 48), -1, "non-owner EMM ignored");
+
+    f->adapter = 1;
+    ddci_process_cat(0, emm_cat, sizeof(emm_cat), &d);
+    ASSERT_EQUAL(d.cat_processed, 1, "owner CAT processed");
+    ASSERT(get_pid_mapping_allddci(1, 48) != -1, "owner EMM mapped");
+
+    // Closing one sibling PMT keeps ad 1 as CAT/TDT owner.
+    ddci_del_pmt(&a1, p1a);
+    ASSERT(d.has_cat_owner && d.cat_owner == 1, "ad 1 keeps CAT ownership");
+    ASSERT(get_pid_mapping_allddci(1, 1, &dpid) == 0 && dpid == 1,
+           "ddpid 1 stays while sibling p1b runs");
+    ASSERT(get_pid_mapping_allddci(1, 20, &dpid) == 0 && dpid == 20,
+           "ddpid 20 stays while sibling p1b runs");
+
+    // Closing last PMT on ad 1 atomically promotes ad 2 onto ddpid 1 and 20.
+    ddci_del_pmt(&a1, p1b);
+    ASSERT(d.has_cat_owner && d.cat_owner == 2, "ad 2 promoted to owner");
+    ASSERT_EQUAL(d.cat_processed, 0, "cat_processed reset for new owner");
+    ASSERT(get_pid_mapping_allddci(2, 1, &dpid) == 0 && dpid == 1,
+           "promoted ad 2 holds ddpid 1");
+    ASSERT(get_pid_mapping_allddci(2, 20, &dpid) == 0 && dpid == 20,
+           "promoted ad 2 holds ddpid 20");
+    f->adapter = 2;
+    ddci_process_cat(0, emm_cat, sizeof(emm_cat), &d);
+    ASSERT(get_pid_mapping_allddci(2, 48) != -1, "promoted ad 2 EMM mapped");
+
+    ddci_del_pmt(&a2, p2);
+    ASSERT(!d.has_cat_owner, "owner cleared when last adapter leaves");
+    ASSERT(d.mapping.empty(), "all mappings released");
+    emm_fixture_reset();
+    return 0;
+}
+
 int main() {
     opts.log = 65535 ^ LOG_LOCK ^ LOG_UTILS;
     opts.debug = 0;
@@ -3945,6 +4027,8 @@ int main() {
               "testing failed PID map does not poison d->mapping");
     TEST_FUNC(test_process_cat_bounds_and_invalid_pids(),
               "testing CAT bounds and invalid EMM PID filtering");
+    TEST_FUNC(test_ddci_cat_tdt_single_owner_handover(),
+              "testing single-owner DDCI CAT/TDT reservation and handover");
     pmts.destroy_all();
     filters.destroy_all();
     fflush(stdout);

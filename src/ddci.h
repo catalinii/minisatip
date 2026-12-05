@@ -90,6 +90,8 @@ typedef struct ddci_device {
     int max_channels;
     ddci_pmt_t pmt[MAX_CHANNELS_ON_CI + 1];
     int cat_processed;
+    bool has_cat_owner{false};
+    int cat_owner{0};
     uint64_t read_index[MAX_ADAPTERS]; // read index per adapter
     int64_t last_pat, last_sdt;
     bool psi_changed; // channel set changed: send PAT/SDT on the next write
