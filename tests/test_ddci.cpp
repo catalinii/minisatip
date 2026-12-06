@@ -2628,6 +2628,9 @@ static void emm_fixture(ddci_device_t *d, ca_device_t *ca, SFilter *f) {
     ddci_devices[0] = d;
     int dvbca_id = add_ca(&dvbca);
     add_caid_mask(dvbca_id, 0, 0x100, 0xFFFF);
+    // The CAM also takes emm_cat's CAIDs, so their EMMs reach it.
+    for (int caid : {0x0B00, 0x093E, 0x0940, 0x188A})
+        add_caid_mask(dvbca_id, 0, caid, 0xFFFF);
     ca->id = 0;
     ca->enabled = 1;
     ca->state = CA_STATE_INITIALIZED;
@@ -2645,6 +2648,166 @@ static void emm_fixture_reset() {
     filters.slot(0) = nullptr;
     ca_devices[0] = NULL;
     ddci_devices[0] = NULL;
+}
+
+// emm_cat at version 3, with its 188A EMM moved from pid 49 to 50.
+static void bump_emm_cat(uint8_t *cat) {
+    memcpy(cat, emm_cat, sizeof(emm_cat));
+    cat[5] = 0xc7;
+    cat[31] = 0x32;
+}
+
+// True when ddci_add_psi wrote a TS packet on pid 1.
+static bool psi_has_cat(ddci_device_t *d, adapter *ad) {
+    static uint8_t ts[188 * 64];
+    int len = ddci_add_psi(d, ts, sizeof(ts), ad);
+    for (int i = 0; i + 188 <= len; i += 188)
+        if (PID_FROM_TS(ts + i) == 1)
+            return true;
+    return false;
+}
+
+// Only CAIDs the CAM handles reach it, in a CAT generated on their ddpids.
+int test_ddci_cat_only_cam_caids() {
+    ddci_device_t d = {};
+    ca_device_t ca = {};
+    adapter a0 = {}, a1 = {};
+    SFilter *f = new SFilter();
+    create_adapter(&a0, 0);
+    create_adapter(&a1, 1);
+    emm_fixture(&d, &ca, f);
+    int ica = add_ca(&dvbca); // the CAM now takes only 0100 and 188A
+    add_caid_mask(ica, 0, 0x100, 0xFFFF);
+    add_caid_mask(ica, 0, 0x188A, 0xFFFF);
+
+    SPMT *p1 = create_pmt(1, 4000, 4001, 4002, 0x100, 0x100);
+    ASSERT_EQUAL(ddci_process_pmt(&a1, p1, 0), TABLES_RESULT_OK, "p1");
+    ASSERT(!psi_has_cat(&d, &a1), "no CAT before the owner's arrives");
+    f->adapter = 1;
+    ddci_process_cat(0, emm_cat, sizeof(emm_cat), &d);
+    ASSERT(get_pid_mapping_allddci(1, 49) != -1, "188A EMM pid 49 mapped");
+    for (int pid : {48, 193, 194})
+        ASSERT_EQUAL(get_pid_mapping_allddci(1, pid), -1,
+                     "EMMs of CAIDs the CAM lacks stay off the DDCI");
+    const std::vector<uint8_t> want = {0x09, 0x04, 0x18, 0x8a, 0xe0, 0x31};
+    ASSERT(d.cat_desc == want, "only the 188A descriptor goes to the CAM");
+
+    uint8_t b[64];
+    int n = ddci_create_cat(&d, b);
+    ASSERT_EQUAL(n, 1 + 8 + 6 + 4, "pointer, header, descriptor, CRC");
+    ASSERT_EQUAL(b[1], 1, "CAT table id");
+    ASSERT_EQUAL(((b[2] & 0x0F) << 8) | b[3], 5 + 6 + 4, "section length");
+    ASSERT_EQUAL((b[6] >> 1) & 0x1F, d.cat_ver, "generated version");
+    ASSERT(!memcmp(b + 9, want.data(), want.size()), "descriptor copied");
+    uint32_t crc = static_cast<uint32_t>(b[n - 4] << 24 | b[n - 3] << 16 |
+                                         b[n - 2] << 8 | b[n - 1]);
+    ASSERT(crc == crc_32(b + 1, n - 5), "CRC covers the section");
+    ASSERT(psi_has_cat(&d, &a1) && !d.cat_changed, "CAT sent on pid 1");
+
+    ddci_del_pmt(&a1, p1);
+    ASSERT(d.mapping.empty(), "nothing left mapped");
+    emm_fixture_reset();
+    return 0;
+}
+
+// A new CAT version swaps the EMM pids; a stream pid it drops stays mapped.
+int test_ddci_cat_version_change() {
+    ddci_device_t d = {};
+    ca_device_t ca = {};
+    adapter a0 = {}, a1 = {};
+    SFilter *f = new SFilter();
+    create_adapter(&a0, 0);
+    create_adapter(&a1, 1);
+    emm_fixture(&d, &ca, f);
+
+    // pid 48 is also an elementary stream of p1
+    SPMT *p1 = create_pmt(1, 4100, 48, 4102, 0x100, 0x100);
+    ASSERT_EQUAL(ddci_process_pmt(&a1, p1, 0), TABLES_RESULT_OK, "p1");
+    f->adapter = 1;
+    ddci_process_cat(0, emm_cat, sizeof(emm_cat), &d);
+    int ver = d.cat_ver;
+    ASSERT(get_pid_mapping_allddci(1, 49) != -1, "EMM pid 49 mapped");
+    d.cat_changed = false;
+    ddci_process_cat(0, emm_cat, sizeof(emm_cat), &d);
+    ASSERT(d.cat_ver == ver && !d.cat_changed, "a repeat changes nothing");
+
+    uint8_t cat[sizeof(emm_cat)];
+    bump_emm_cat(cat);
+    cat[13] = 0x33; // the 0B00 EMM leaves pid 48 too
+    ddci_process_cat(0, cat, sizeof(cat), &d);
+    ASSERT_EQUAL(get_pid_mapping_allddci(1, 49), -1, "old EMM pid 49 gone");
+    ASSERT(get_pid_mapping_allddci(1, 50) != -1, "new EMM pid 50 mapped");
+    ASSERT(d.emm_pids.count(MAKE_KEY(1, 50)) &&
+               !d.emm_pids.count(MAKE_KEY(1, 49)),
+           "EMM tracking follows the CAT");
+    ASSERT(get_pid_mapping_allddci(1, 48) != -1, "stream pid 48 kept");
+    ASSERT(!d.emm_pids.count(MAKE_KEY(1, 48)), "48 is no longer an EMM");
+    ASSERT(d.cat_ver == ((ver + 1) & 0x1F) && d.cat_changed,
+           "the generated CAT bumps its version");
+
+    ddci_del_pmt(&a1, p1);
+    ASSERT(d.mapping.empty(), "nothing left mapped");
+    emm_fixture_reset();
+    return 0;
+}
+
+// An EMM pid taken on the DDCI moves to a free ddpid, written in the CAT.
+int test_ddci_cat_emm_pid_remapped() {
+    ddci_device_t d = {};
+    ca_device_t ca = {};
+    adapter a0 = {}, a1 = {}, a2 = {};
+    SFilter *f = new SFilter();
+    create_adapter(&a0, 0);
+    create_adapter(&a1, 1);
+    create_adapter(&a2, 2);
+    emm_fixture(&d, &ca, f);
+
+    SPMT *p1 = create_pmt(1, 4200, 4201, 4202, 0x100, 0x100);
+    SPMT *p2 = create_pmt(2, 4300, 49, 4302, 0x100, 0x100);
+    ASSERT_EQUAL(ddci_process_pmt(&a1, p1, 0), TABLES_RESULT_OK, "p1");
+    ASSERT_EQUAL(ddci_process_pmt(&a2, p2, 0), TABLES_RESULT_OK, "p2");
+    int dpid = -1;
+    ASSERT(get_pid_mapping_allddci(2, 49, &dpid) == 0 && dpid == 49,
+           "ad 2's stream holds ddpid 49");
+    f->adapter = 1;
+    ddci_process_cat(0, emm_cat, sizeof(emm_cat), &d);
+    ASSERT(get_pid_mapping_allddci(1, 49, &dpid) == 0 && dpid != 49,
+           "the owner's EMM pid 49 moves");
+    ASSERT(get_pid_mapping_allddci(1, 48) != -1, "the other EMMs still map");
+    ASSERT_EQUAL((int)d.cat_desc.size(), 4 * 6, "all four descriptors kept");
+    const uint8_t *x = d.cat_desc.data() + 18; // the 188A descriptor
+    ASSERT(x[2] == 0x18 && x[3] == 0x8a, "188A descriptor last");
+    ASSERT_EQUAL((x[4] & 0x1F) << 8 | x[5], dpid, "CAT points at the ddpid");
+
+    ddci_del_pmt(&a2, p2);
+    ddci_del_pmt(&a1, p1);
+    ASSERT(d.mapping.empty(), "nothing left mapped");
+    emm_fixture_reset();
+    return 0;
+}
+
+// With -disable_cat nothing from the CAT reaches the CAM.
+int test_ddci_cat_disabled() {
+    ddci_device_t d = {};
+    ca_device_t ca = {};
+    adapter a0 = {}, a1 = {};
+    SFilter *f = new SFilter();
+    create_adapter(&a0, 0);
+    create_adapter(&a1, 1);
+    emm_fixture(&d, &ca, f);
+    d.disable_cat = 1;
+
+    SPMT *p1 = create_pmt(1, 4400, 4401, 4402, 0x100, 0x100);
+    ASSERT_EQUAL(ddci_process_pmt(&a1, p1, 0), TABLES_RESULT_OK, "p1");
+    f->adapter = 1;
+    ddci_process_cat(0, emm_cat, sizeof(emm_cat), &d);
+    ASSERT(!d.cat_processed && d.emm_pids.empty(), "CAT not processed");
+    ASSERT_EQUAL(get_pid_mapping_allddci(1, 49), -1, "no EMM pid mapped");
+    ASSERT(!psi_has_cat(&d, &a1), "no CAT sent");
+
+    ddci_del_pmt(&a1, p1);
+    emm_fixture_reset();
+    return 0;
 }
 
 // The CAT owner's EMM pids must leave with their adapter even when another
@@ -3856,8 +4019,9 @@ int test_ddci_cat_tdt_single_owner_handover() {
     ASSERT_EQUAL(ddci_process_pmt(&a2, p2, 0), TABLES_RESULT_OK, "p2");
 
     int dpid = -1;
-    ASSERT(get_pid_mapping_allddci(1, 1, &dpid) == 0 && dpid == 1,
-           "owner ad 1 holds ddpid 1");
+    // The owner's raw CAT maps to 0: dropped, the CAM gets the generated one.
+    ASSERT(get_pid_mapping_allddci(1, 1, &dpid) == 0 && dpid == 0,
+           "owner ad 1 feeds the generated CAT");
     ASSERT(get_pid_mapping_allddci(1, 20, &dpid) == 0 && dpid == 20,
            "owner ad 1 holds ddpid 20");
     ASSERT_EQUAL(get_pid_mapping_allddci(2, 1), -1,
@@ -3880,8 +4044,8 @@ int test_ddci_cat_tdt_single_owner_handover() {
     // Closing one sibling PMT keeps ad 1 as CAT/TDT owner.
     ddci_del_pmt(&a1, p1a);
     ASSERT(d.has_cat_owner && d.cat_owner == 1, "ad 1 keeps CAT ownership");
-    ASSERT(get_pid_mapping_allddci(1, 1, &dpid) == 0 && dpid == 1,
-           "ddpid 1 stays while sibling p1b runs");
+    ASSERT(get_pid_mapping_allddci(1, 1, &dpid) == 0 && dpid == 0,
+           "CAT source stays while sibling p1b runs");
     ASSERT(get_pid_mapping_allddci(1, 20, &dpid) == 0 && dpid == 20,
            "ddpid 20 stays while sibling p1b runs");
 
@@ -3891,8 +4055,8 @@ int test_ddci_cat_tdt_single_owner_handover() {
     ASSERT_EQUAL(d.cat_processed, 0, "cat_processed reset for new owner");
     ASSERT_EQUAL(d.tid, 202, "PAT TSID follows promoted ad 2");
     ASSERT(d.psi_changed, "TSID change forces PAT");
-    ASSERT(get_pid_mapping_allddci(2, 1, &dpid) == 0 && dpid == 1,
-           "promoted ad 2 holds ddpid 1");
+    ASSERT(get_pid_mapping_allddci(2, 1, &dpid) == 0 && dpid == 0,
+           "promoted ad 2 feeds the generated CAT");
     ASSERT(get_pid_mapping_allddci(2, 20, &dpid) == 0 && dpid == 20,
            "promoted ad 2 holds ddpid 20");
     f->adapter = 2;
@@ -3930,8 +4094,8 @@ int test_ddci_cat_owner_after_empty_device() {
     ASSERT_EQUAL(ddci_process_pmt(&a2, p2, 0), TABLES_RESULT_OK, "p2");
     ASSERT(d.has_cat_owner && d.cat_owner == 2, "ad 2 becomes owner");
     int dpid = -1;
-    ASSERT(get_pid_mapping_allddci(2, 1, &dpid) == 0 && dpid == 1,
-           "ad 2 holds ddpid 1");
+    ASSERT(get_pid_mapping_allddci(2, 1, &dpid) == 0 && dpid == 0,
+           "ad 2 feeds the generated CAT");
     ASSERT(get_pid_mapping_allddci(2, 20, &dpid) == 0 && dpid == 20,
            "ad 2 holds ddpid 20");
 
@@ -4050,6 +4214,13 @@ int main() {
               "testing that an initializing DDCI does not block the others");
     TEST_FUNC(test_ddci_least_used_device(),
               "testing that new channels go to the least used DDCI");
+    TEST_FUNC(test_ddci_cat_only_cam_caids(),
+              "testing the CAM only gets the CAT of its CAIDs");
+    TEST_FUNC(test_ddci_cat_version_change(),
+              "testing a CAT version change swaps the EMM pids");
+    TEST_FUNC(test_ddci_cat_emm_pid_remapped(),
+              "testing a taken EMM pid is remapped in the CAT");
+    TEST_FUNC(test_ddci_cat_disabled(), "testing disable_cat sends no CAT");
     TEST_FUNC(test_emm_pids_leave_with_their_adapter(),
               "testing EMM pids leave with their adapter");
     TEST_FUNC(test_emm_pids_stay_while_their_adapter_has_a_pmt(),

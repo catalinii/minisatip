@@ -97,10 +97,10 @@ constexpr std::array<int, 4> DDCI_TABLE_PIDS = {0, 1, 16, 20};
     return std::ranges::find(DDCI_TABLE_PIDS, pid) != DDCI_TABLE_PIDS.end();
 }
 
-// Pids the device generates itself (PAT, SDT, EIT): transponder
+// Pids the device generates itself (PAT, CAT, SDT, EIT): transponder
 // content on them drops at the push, remaps never land on them.
 [[nodiscard]] static constexpr bool ddci_is_generated_psi_pid(int pid) {
-    return pid == 0 || pid == 17 || pid == 18;
+    return pid == 0 || pid == 1 || pid == 17 || pid == 18;
 }
 
 // Single-owner SI table pids (CAT=1, TDT/TOT=20): never collide-remapped.
@@ -114,7 +114,7 @@ int find_ddci_pid(ddci_device_t *d, int pid) {
         LOG_AND_RETURN(-1, "pid %d invalid", pid);
 
     for (ddci_pid = pid; (ddci_pid & 0xFFFF) < 8191; ddci_pid++) {
-        // #1565: reserve generated-PSI ({0,17,18}) and owner CAT/TDT ({1,20}).
+        // #1565: reserve generated-PSI ({0,1,17,18}) and owner TDT (20).
         bool reserved = ddci_is_generated_psi_pid(ddci_pid) ||
                         (ddci_is_owner_table_pid(ddci_pid) && ddci_pid != pid);
         if (!reserved && !get_ddci_pid(d, ddci_pid)) {
@@ -359,9 +359,12 @@ static void reset_cat_owner(ddci_device_t *d) {
     d->has_cat_owner = false;
     d->cat_owner = 0;
     d->cat_processed = 0;
+    d->cat_desc.clear();
+    d->cat_changed = false;
+    d->last_cat = 0;
 }
 
-// Promotes a surviving active adapter onto ddpid 1 (CAT) and ddpid 20 (TDT).
+// Promotes a surviving active adapter to feed the CAT and own ddpid 20 (TDT).
 static int promote_cat_owner(ddci_device_t *d, int leaving_ad, int leaving_pmt) {
     int next_owner = -1;
     for (int i = 0; i < d->max_channels; i++) {
@@ -1352,6 +1355,18 @@ int ddci_add_psi(ddci_device_t *d, uint8_t *dst, int len, adapter *ad) {
     if (now && pat_sent && sdt_sent)
         d->psi_changed = false;
 
+    // Add the generated CAT once the owner's CAT was processed.
+    if (d->cat_processed && !d->disable_cat &&
+        (d->cat_changed || ctime - d->last_cat > 500)) {
+        psi_len = ddci_create_cat(d, psi);
+        n = buffer_to_ts(dst + pos, len - pos, psi, psi_len, &d->cat_cc, 1);
+        if (n > 0) {
+            pos += n;
+            d->last_cat = ctime;
+            d->cat_changed = false;
+        }
+    }
+
     // Add PMTs, each channel on its own 100 ms clock and only on
     // its owner adapter's tick (same-thread read, needs no lock).
     SPMT *pmt;
@@ -2259,10 +2274,55 @@ fe_delivery_system_t ddci_delsys(int, int, fe_delivery_system_t *) {
 
 std::string ddci_name(int, int) { return ""; }
 
+// True when a PMT on this mapping streams pid, so it is not only an EMM.
+static bool pid_in_pmts(const ddci_mapping_table_t &m) {
+    for (int id : m.pmt) {
+        SPMT *p = get_pmt(id);
+        if (!p || p->adapter != m.ad)
+            continue;
+        if (p->pid == m.pid)
+            return true;
+        for (const auto &sp : p->stream_pids)
+            if (sp.pid == m.pid)
+                return true;
+        for (int i = 0; i < p->caids; i++)
+            if (p->ca[i]->pid == m.pid)
+                return true;
+    }
+    return false;
+}
+
+// Stops sending an EMM pid that left the owner's CAT; streams keep theirs.
+static void release_emm(ddci_device_t *d, int ad, int pid) {
+    d->emm_pids.erase(MAKE_KEY(ad, pid));
+    auto it = d->mapping.find(MAKE_KEY(ad, pid));
+    if (it == d->mapping.end() || pid_in_pmts(it->second))
+        return;
+    release_mapping_entry(d, ad, -1, &it->second);
+    d->mapping.erase(it);
+}
+
+int ddci_create_cat(ddci_device_t *d, uint8_t *b) {
+    b[0] = 0;
+    b[1] = 1;
+    b[4] = b[5] = 0xFF;
+    b[6] = static_cast<uint8_t>(0xC1 | (d->cat_ver << 1));
+    b[7] = b[8] = 0;
+    int len = 9;
+    memcpy(b + len, d->cat_desc.data(), d->cat_desc.size());
+    len += static_cast<int>(d->cat_desc.size());
+    // section_length counts from after itself through the CRC
+    b[2] = static_cast<uint8_t>(0xB0 | (len >> 8));
+    b[3] = static_cast<uint8_t>(len & 0xFF);
+    copy32(b, len, crc_32(b + 1, len - 1));
+    LOGM("%s: DDCI %d version %d, %zu descriptor bytes", __FUNCTION__, d->id,
+         d->cat_ver, d->cat_desc.size());
+    return len + 4;
+}
+
+// The owner's CAT drives the CAT the CAM gets: only descriptors whose CAID
+// the CAM handles, each pointing at its EMM pid's ddpid.
 int ddci_process_cat(int filter, unsigned char *b, int len, void *opaque) {
-    int cat_len = 0, cat_ver = 0, i, k, es_len = 0, add_cat = 1;
-    int caid, capid;
-    std::vector<int> emm_pids;
     ddci_device_t *d = (ddci_device_t *)opaque;
     SFilter *f = get_filter(filter);
     if (!f || !b || len < 12)
@@ -2277,70 +2337,80 @@ int ddci_process_cat(int filter, unsigned char *b, int len, void *opaque) {
         LOG_AND_RETURN(0, "DDCI %d no longer enabled, not processing CAT",
                        d->id);
 
-    if (d->cat_processed || d->disable_cat) {
+    if (d->disable_cat)
         return 0;
-    }
-    if (d->has_cat_owner && f->adapter != d->cat_owner) {
+    if (d->has_cat_owner && f->adapter != d->cat_owner)
         return 0;
-    }
 
-    cat_len = (b[1] & 0x0F) << 8 | b[2];
-    cat_ver = (b[5] & 0x3E) >> 1;
+    int cat_len = (b[1] & 0x0F) << 8 | b[2];
+    int cat_ver = (b[5] & 0x3E) >> 1;
+    if (cat_len < 9 || cat_len > 1500 || cat_len + 3 > len)
+        return 0;
+    // Repeats are skipped; a new owner or CAT version rebuilds.
+    if (d->cat_processed && d->cat_src_ver == cat_ver)
+        return 0;
 
-    b += 8;
     LOG("CAT DDCI %d ver %d, len %d", d->id, cat_ver, cat_len);
-    if (cat_len < 9 || cat_len > 1500 || cat_len + 3 > len) {
-        return 0;
-    }
-
+    const uint8_t *p = b + 8;
     // Descriptors span cat_len minus 5 header bytes and 4 CRC bytes.
     int desc_len = cat_len - 9;
-    for (i = 0, k = 0; i + 2 <= desc_len; i += es_len, k++) {
-        es_len = b[i + 1] + 2;
+    std::vector<std::pair<int, int>> keep; // (offset, length) in p
+    std::vector<int> emm;
+    for (int i = 0, k = 0, es_len = 0; i + 2 <= desc_len; i += es_len, k++) {
+        es_len = p[i + 1] + 2;
         if (i + es_len > desc_len)
             break;
-        if (b[i] != 9 || es_len < 6)
+        if (p[i] != 9 || es_len < 6)
             continue;
 
-        caid = b[i + 2] * 256 + b[i + 3];
-        capid = (b[i + 4] & 0x1F) * 256 + b[i + 5];
-        LOG("CAT pos %d caid %04X, pid %d", k, caid, capid);
+        int caid = p[i + 2] * 256 + p[i + 3];
+        int capid = (p[i + 4] & 0x1F) * 256 + p[i + 5];
+        // Any CAID passes while the CAM has not reported its list.
+        bool usable = match_ca_caid(dvbca_id, d->id, caid);
+        LOG("CAT pos %d caid %04X, pid %d%s", k, caid, capid,
+            usable ? "" : ", not handled by the CAM");
         // Reserved SI PIDs (< 32) and null PID (0x1FFF) are invalid EMMs.
-        if (capid < 32 || capid == 0x1FFF)
+        if (!usable || capid < 32 || capid == 0x1FFF)
             continue;
-
-        emm_pids.push_back(capid);
+        keep.emplace_back(i, es_len);
+        emm.push_back(capid);
     }
 
-    add_cat = 1;
+    // Drop this adapter's EMMs the new CAT no longer lists.
+    std::vector<int> stale;
+    for (int key : d->emm_pids)
+        if ((key >> 16) == f->adapter &&
+            std::ranges::find(emm, key & 0xFFFF) == emm.end())
+            stale.push_back(key & 0xFFFF);
+    for (int pid : stale)
+        release_emm(d, f->adapter, pid);
 
-    for (const auto &emm_pid : emm_pids) {
-        if (get_ddci_pid(d, emm_pid)) {
-            add_cat = 0;
-            LOG("CAT pid %d already in use, skipping CAT", emm_pid);
-            d->cat_processed = 1;
-            break;
-        }
+    std::vector<uint8_t> desc;
+    size_t kept = 0;
+    for (size_t j = 0; j < emm.size(); j++) {
+        int ddpid =
+            add_pid_mapping_table(f->adapter, emm[j], d->pmt[0].id, d, 1);
+        if (ddpid < 0)
+            continue;
+        d->emm_pids.insert(MAKE_KEY(f->adapter, emm[j]));
+        kept++;
+        auto [off, n] = keep[j];
+        size_t at = desc.size();
+        desc.insert(desc.end(), p + off, p + off + n);
+        desc[at + 4] =
+            static_cast<uint8_t>((desc[at + 4] & 0xE0) | ((ddpid >> 8) & 0x1F));
+        desc[at + 5] = static_cast<uint8_t>(ddpid & 0xFF);
     }
 
-    if (!add_cat) {
-        return 0;
+    if (!d->cat_processed || desc != d->cat_desc) {
+        d->cat_desc = std::move(desc);
+        d->cat_ver = (d->cat_ver + 1) & 0x1F;
+        d->cat_changed = true;
+        LOG("DDCI %d: CAT ver %d for the CAM with %zu EMM pids, %zu dropped",
+            d->id, d->cat_ver, kept, stale.size());
     }
-
-    // sending EMM pids to the CAM; rebuild this adapter's set so
-    // dropped EMMs stop being sweep-protected
-    for (auto it = d->emm_pids.begin(); it != d->emm_pids.end();) {
-        if ((*it >> 16) == f->adapter)
-            it = d->emm_pids.erase(it);
-        else
-            ++it;
-    }
-    for (const auto &emm_pid : emm_pids) {
-        add_pid_mapping_table(f->adapter, emm_pid, d->pmt[0].id, d, 1);
-        d->emm_pids.insert(MAKE_KEY(f->adapter, emm_pid));
-    }
-
     d->cat_processed = 1;
+    d->cat_src_ver = cat_ver;
     lock.unlock();
     update_pids(f->adapter);
     update_pids(d->id);
