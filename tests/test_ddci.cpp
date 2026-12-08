@@ -2786,6 +2786,50 @@ int test_ddci_cat_emm_pid_remapped() {
     return 0;
 }
 
+// Descriptors past the 1024-byte CAT section limit are dropped, unmapped.
+int test_ddci_cat_section_limit() {
+    ddci_device_t d = {};
+    ca_device_t ca = {};
+    adapter a0 = {}, a1 = {};
+    SFilter *f = new SFilter();
+    create_adapter(&a0, 0);
+    create_adapter(&a1, 1);
+    emm_fixture(&d, &ca, f);
+
+    // Five 257-byte 0B00 descriptors on EMM pids 300..304: only three fit.
+    std::vector<uint8_t> cat = {0x01, 0, 0, 0xff, 0xff, 0xc1, 0, 0};
+    for (int pid = 300; pid < 305; pid++) {
+        cat.insert(cat.end(), {0x09, 0xff, 0x0b, 0x00,
+                               static_cast<uint8_t>(0xe0 | (pid >> 8)),
+                               static_cast<uint8_t>(pid & 0xff)});
+        cat.insert(cat.end(), 0xff - 4, 0x55);
+    }
+    cat.insert(cat.end(), 4, 0); // CRC, not checked here
+    int cat_len = static_cast<int>(cat.size()) - 3;
+    cat[1] = static_cast<uint8_t>(0xb0 | (cat_len >> 8));
+    cat[2] = static_cast<uint8_t>(cat_len & 0xff);
+
+    SPMT *p1 = create_pmt(1, 4500, 4501, 4502, 0x100, 0x100);
+    ASSERT_EQUAL(ddci_process_pmt(&a1, p1, 0), TABLES_RESULT_OK, "p1");
+    f->adapter = 1;
+    ddci_process_cat(0, cat.data(), static_cast<int>(cat.size()), &d);
+    ASSERT_EQUAL((int)d.cat_desc.size(), 3 * 257, "three descriptors fit");
+    for (int pid : {300, 301, 302})
+        ASSERT(get_pid_mapping_allddci(1, pid) != -1, "kept EMM mapped");
+    for (int pid : {303, 304})
+        ASSERT_EQUAL(get_pid_mapping_allddci(1, pid), -1,
+                     "a dropped descriptor's EMM stays off the DDCI");
+    uint8_t b[1500];
+    int n = ddci_create_cat(&d, b);
+    ASSERT(((b[2] & 0x0F) << 8 | b[3]) <= 1021 && n <= 1025,
+           "the section stays within 1024 bytes");
+
+    ddci_del_pmt(&a1, p1);
+    ASSERT(d.mapping.empty(), "nothing left mapped");
+    emm_fixture_reset();
+    return 0;
+}
+
 // With -disable_cat nothing from the CAT reaches the CAM.
 int test_ddci_cat_disabled() {
     ddci_device_t d = {};
@@ -4220,6 +4264,8 @@ int main() {
               "testing a CAT version change swaps the EMM pids");
     TEST_FUNC(test_ddci_cat_emm_pid_remapped(),
               "testing a taken EMM pid is remapped in the CAT");
+    TEST_FUNC(test_ddci_cat_section_limit(),
+              "testing the CAT stays within one 1024-byte section");
     TEST_FUNC(test_ddci_cat_disabled(), "testing disable_cat sends no CAT");
     TEST_FUNC(test_emm_pids_leave_with_their_adapter(),
               "testing EMM pids leave with their adapter");

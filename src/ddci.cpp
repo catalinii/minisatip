@@ -2320,6 +2320,9 @@ int ddci_create_cat(ddci_device_t *d, uint8_t *b) {
     return len + 4;
 }
 
+// A CAT section is at most 1024 bytes: 1012 are left for descriptors.
+constexpr int DDCI_CAT_DESC_MAX = 1021 - 5 - 4;
+
 // The owner's CAT drives the CAT the CAM gets: only descriptors whose CAID
 // the CAM handles, each pointing at its EMM pid's ddpid.
 int ddci_process_cat(int filter, unsigned char *b, int len, void *opaque) {
@@ -2356,6 +2359,7 @@ int ddci_process_cat(int filter, unsigned char *b, int len, void *opaque) {
     int desc_len = cat_len - 9;
     std::vector<std::pair<int, int>> keep; // (offset, length) in p
     std::vector<int> emm;
+    int keep_len = 0;
     for (int i = 0, k = 0, es_len = 0; i + 2 <= desc_len; i += es_len, k++) {
         es_len = p[i + 1] + 2;
         if (i + es_len > desc_len)
@@ -2372,6 +2376,12 @@ int ddci_process_cat(int filter, unsigned char *b, int len, void *opaque) {
         // Reserved SI PIDs (< 32) and null PID (0x1FFF) are invalid EMMs.
         if (!usable || capid < 32 || capid == 0x1FFF)
             continue;
+        if (keep_len + es_len > DDCI_CAT_DESC_MAX) {
+            LOG("CAT pos %d caid %04X, pid %d dropped: CAT section full", k,
+                caid, capid);
+            continue;
+        }
+        keep_len += es_len;
         keep.emplace_back(i, es_len);
         emm.push_back(capid);
     }
