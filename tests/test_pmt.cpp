@@ -469,6 +469,84 @@ static int build_pmt(uint8_t *b, int sid, int version, int pcr, uint16_t caid,
     return len;
 }
 
+// Builds a CAT section with one CA descriptor per CAID and EMM pid.
+static int build_cat(uint8_t *b, int version, const int *caids, const int *pids,
+                     int n) {
+    int len = 8 + 6 * n + 4;
+    b[0] = 0x01; // table_id
+    b[1] = 0xb0 | (((len - 3) >> 8) & 0x0f);
+    b[2] = static_cast<uint8_t>((len - 3) & 0xff);
+    b[3] = 0xff; // reserved
+    b[4] = 0xff;
+    b[5] = static_cast<uint8_t>(0xc1 | ((version & 0x1f) << 1));
+    b[6] = 0; // section_number
+    b[7] = 0; // last_section_number
+    for (int i = 0; i < n; i++) {
+        uint8_t *d = b + 8 + 6 * i;
+        d[0] = 0x09; // CA descriptor
+        d[1] = 4;
+        copy16(d, 2, caids[i]);
+        d[4] = static_cast<uint8_t>(0xe0 | ((pids[i] >> 8) & 0x1f));
+        d[5] = static_cast<uint8_t>(pids[i] & 0xff);
+    }
+    memset(b + 8 + 6 * n, 0, 4); // CRC, not verified on this path
+    return len;
+}
+
+int match_filter(SFilter *f, unsigned char *b);
+void clear_pmt_for_adapter(int aid);
+
+int test_emulate_add_emm_pids() {
+    adapter ad = {};
+    a[0] = &ad;
+    ad.enabled = 1;
+    opts.emulate_pids_all = 1;
+    ad.cat_filter = add_filter(ad.id, 1, (void *)process_cat, &ad,
+                               FILTER_PERMANENT | FILTER_CRC);
+    ASSERT(ad.cat_filter >= 0, "could not add the CAT filter");
+
+    uint8_t cat[64];
+    int caids[] = {0x0664, 0x1830, 0x1833, 0x0b00};
+    // 1542 is shared by two CAIDs, 31 is reserved and not an EMM pid
+    int pids[] = {1541, 1542, 1542, 31};
+    int len = build_cat(cat, 3, caids, pids, 4);
+    process_cat(ad.cat_filter, cat, len, &ad);
+    ASSERT_EQUAL(static_cast<int>(ad.emm_pids.size()), 2,
+                 "the CAT should give two EMM pids");
+    SFilter *f = get_filter(ad.cat_filter);
+    ASSERT(!match_filter(f, cat), "the same CAT version should not match");
+
+    mark_pid_add(0, ad.id, 8192);
+    mark_pid_add(1, ad.id, 8192);
+    update_pids(ad.id);
+    for (int pid : {1541, 1542}) {
+        SPid *p = find_pid(ad.id, pid);
+        ASSERT(p, "emulate_add_all_pids did not add the EMM pid");
+        ASSERT(p->sid.count(0) && p->sid.count(1),
+               "the EMM pid should go to both streams");
+    }
+    ASSERT(!find_pid(ad.id, 31), "reserved pid 31 added as EMM pid");
+
+    // A new CAT version replaces the list
+    int caids2[] = {0x0664};
+    int pids2[] = {1600};
+    len = build_cat(cat, 4, caids2, pids2, 1);
+    ASSERT(match_filter(f, cat), "a new CAT version should match");
+    process_cat(ad.cat_filter, cat, len, &ad);
+    ASSERT_EQUAL(static_cast<int>(ad.emm_pids.size()), 1,
+                 "the new CAT should give one EMM pid");
+    ASSERT(find_pid(ad.id, 1600), "the EMM pid of the new CAT is missing");
+
+    // A new tune forgets the CAT and matches any version again
+    clear_pmt_for_adapter(ad.id);
+    ASSERT(ad.emm_pids.empty(), "the EMM pids should go with the tune");
+    ASSERT(match_filter(f, cat), "after a tune any CAT should match");
+
+    del_filter(ad.cat_filter);
+    opts.emulate_pids_all = 0;
+    return 0;
+}
+
 #define PAT_TSID 40901
 #define SID_KEPT 100
 #define PID_KEPT 1000
@@ -3951,6 +4029,8 @@ int main() {
               "testing assemble_packet with multiple packets");
     TEST_FUNC(test_emulate_add_all_pids(),
               "testing test_emulate_add_all_pids failed")
+    TEST_FUNC(test_emulate_add_emm_pids(),
+              "testing the CAT EMM pids for pids=all emulation")
     TEST_FUNC(test_pat_drop_releases_ca(),
               "testing that PMTs missing from the PAT release their CA slot")
     TEST_FUNC(test_revived_cached_pmt_gets_its_filter(),

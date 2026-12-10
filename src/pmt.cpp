@@ -1510,6 +1510,15 @@ void emulate_add_all_pids(adapter *ad) {
             }
         }
 
+        // The EMMs listed in the CAT, for the same clients
+        for (int emm_pid : ad->emm_pids) {
+            if (pids.count(MAKE_KEY(emm_pid, sid)))
+                continue;
+            LOG("%s: adding EMM pid %d sid %d to emulate all pids",
+                __FUNCTION__, emm_pid, sid);
+            mark_pid_add(sid, ad->id, emm_pid);
+        }
+
         for (auto fpid : EMU_PIDS_ALL_ENFORCED_PIDS_LIST) {
             if (pids.count(MAKE_KEY(fpid, sid)))
                 continue;
@@ -1791,6 +1800,11 @@ void clear_pmt_for_adapter(int aid) {
         set_filter_flags(ad->pat_filter, FILTER_PERMANENT | FILTER_CRC);
         set_filter_mask(ad->sdt_filter, filter, mask);
         set_filter_flags(ad->sdt_filter, FILTER_PERMANENT | FILTER_CRC);
+        if (ad->cat_filter >= 0) {
+            set_filter_mask(ad->cat_filter, filter, mask);
+            set_filter_flags(ad->cat_filter, FILTER_PERMANENT | FILTER_CRC);
+        }
+        ad->emm_pids.clear();
     }
     ad->active_pmts = 0;
     return;
@@ -2046,6 +2060,50 @@ int process_pat(int filter, unsigned char *b, int len, void *opaque) {
 
     update_pids(ad->id);
     ad->pat_processed = 1;
+    return 0;
+}
+
+// Keeps the EMM pids of the CAT for emulate_add_all_pids()
+int process_cat(int filter, unsigned char *b, int len, void *opaque) {
+    adapter *ad = (adapter *)opaque;
+    uint8_t new_filter[FILTER_SIZE], new_mask[FILTER_SIZE];
+    std::vector<int> emm_pids;
+
+    if (b[0] != 1 || len < 12)
+        return 0;
+    int cat_len = (b[1] & 0x0F) * 256 + b[2];
+    int ver = (b[5] & 0x3E) >> 1;
+    if (cat_len < 9 || cat_len + 3 > len)
+        return 0;
+
+    // Descriptors span cat_len minus 5 header bytes and 4 CRC bytes
+    int desc_len = cat_len - 9, es_len;
+    uint8_t *d = b + 8;
+    for (int i = 0; i + 2 <= desc_len; i += es_len) {
+        es_len = d[i + 1] + 2;
+        if (i + es_len > desc_len)
+            break;
+        if (d[i] != 9 || es_len < 6)
+            continue;
+        int caid = d[i + 2] * 256 + d[i + 3];
+        int pid = (d[i + 4] & 0x1F) * 256 + d[i + 5];
+        LOG("CAT AD %d: CAID %04X EMM pid %d", ad->id, caid, pid);
+        if (pid >= 32 && pid < 8191 &&
+            std::find(emm_pids.begin(), emm_pids.end(), pid) == emm_pids.end())
+            emm_pids.push_back(pid);
+    }
+
+    // Match only a different version from now on, like the PAT
+    memset(new_filter, 0, sizeof(new_filter));
+    memset(new_mask, 0, sizeof(new_mask));
+    new_filter[3] = b[5];
+    new_mask[3] = 0xFF;
+    set_filter_mask(filter, new_filter, new_mask);
+    set_filter_flags(filter, FILTER_PERMANENT | FILTER_REVERSE | FILTER_CRC);
+
+    LOG("CAT AD %d version %d, %zu EMM pids", ad->id, ver, emm_pids.size());
+    ad->emm_pids = std::move(emm_pids);
+    update_pids(ad->id);
     return 0;
 }
 
@@ -2510,6 +2568,10 @@ int pmt_tune(adapter *ad) {
 
     if (ad->sdt_filter == -1)
         ad->sdt_filter = add_filter(ad->id, 17, (void *)process_sdt, ad,
+                                    FILTER_PERMANENT | FILTER_CRC);
+
+    if (opts.emulate_pids_all && ad->cat_filter == -1)
+        ad->cat_filter = add_filter(ad->id, 1, (void *)process_cat, ad,
                                     FILTER_PERMANENT | FILTER_CRC);
 
     clear_pmt_for_adapter(ad->id);

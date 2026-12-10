@@ -244,6 +244,7 @@ static inline SFilter *get_filter(int id) {
 }
 int process_pmt(int filter, unsigned char *b, int len, void *opaque);
 int process_sdt(int filter, unsigned char *sdt, int len, void *opaque);
+int process_cat(int filter, unsigned char *b, int len, void *opaque);
 void pmt_pid_del(adapter *ad, int pid);
 void pmt_pid_add(adapter *ad, int pid);
 void pmt_pid_updated_pids(adapter *ad);
