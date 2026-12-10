@@ -7,6 +7,7 @@
 #include <atomic>
 #include <string>
 #include <unordered_set>
+#include <vector>
 typedef struct ca_device ca_device_t;
 
 #define MAX_ADAPTERS 100
@@ -155,10 +156,11 @@ struct struct_adapter {
     char failed_adapter; // failed adapters will not be closed due to timeout
                          // nor chosen in get_free_adapters
 #ifndef DISABLE_PMT
-    int transponder_id, pat_ver, pat_filter, sdt_filter;
+    int transponder_id, pat_ver, pat_filter, sdt_filter, cat_filter;
     // keeps the PMTs that are present in the PAT
     int active_pmt[MAX_PMT_FOR_ADAPTER];
     int active_pmts;
+    std::vector<int> emm_pids; // from the CAT, for pids=all emulation
 #endif
 
     int (*set_pid)(adapter *ad, int i_pid);
