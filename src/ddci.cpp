@@ -103,7 +103,7 @@ constexpr std::array<int, 4> DDCI_TABLE_PIDS = {0, 1, 16, 20};
     return pid == 0 || pid == 1 || pid == 17 || pid == 18;
 }
 
-// Single-owner SI table pids (CAT=1, TDT/TOT=20): never collide-remapped.
+// Single-owner SI table pids: CAT=1 (feeds the generated CAT), TDT/TOT=20.
 [[nodiscard]] static constexpr bool ddci_is_owner_table_pid(int pid) {
     return pid == 1 || pid == 20;
 }
@@ -163,7 +163,7 @@ int add_pid_mapping_table(int ad, int pid, int pmt, ddci_device_t *d,
     if (add_pid && force_add_pid) {
         m->pid_added = 1;
         mark_pid_add(DDCI_SID, ad, pid);
-        if (pid == 1)
+        if (pid == 1 && !d->disable_cat)
             m->filter_id =
                 add_filter(ad, 1, (void *)ddci_process_cat, d, FILTER_CRC);
     }
@@ -326,8 +326,8 @@ static void release_mapping_entry(ddci_device_t *d, int ad, int pmt,
     }
 }
 
-// Unmap an adapter's EMM pids with its last PMT: the CAT maps them under slot
-// 0's PMT, which may be another adapter's, and a stale one blocks every CAT.
+// Unmap an adapter's EMM pids with its last PMT: the CAT maps them under
+// slot 0's PMT, which may be another adapter's.
 static void drop_orphan_emm(ddci_device_t *d, int ad) {
     std::vector<int> pids;
     for (int key : d->emm_pids)
@@ -354,7 +354,7 @@ static void drop_orphan_emm(ddci_device_t *d, int ad) {
     }
 }
 
-// A (re)opened device has empty slots, so no adapter owns CAT/TDT yet.
+// No adapter owns CAT/TDT: a (re)opened device, or its last owner left.
 static void reset_cat_owner(ddci_device_t *d) {
     d->has_cat_owner = false;
     d->cat_owner = 0;
@@ -362,6 +362,7 @@ static void reset_cat_owner(ddci_device_t *d) {
     d->cat_desc.clear();
     d->cat_changed = false;
     d->last_cat = 0;
+    d->cat_src_ver = -1;
 }
 
 // Promotes a surviving active adapter to feed the CAT and own ddpid 20 (TDT).
@@ -428,6 +429,8 @@ static int del_pmt_mapping_table_impl(ddci_device_t *d, int ad, int pmt,
         d->has_cat_owner = false;
         d->cat_processed = 0;
         int next_owner = promote_cat_owner(d, ad, pmt);
+        if (next_owner < 0)
+            reset_cat_owner(d);
         if (promoted_ad)
             *promoted_ad = next_owner;
     }
@@ -750,8 +753,8 @@ int ddci_process_pmt(adapter *ad, SPMT *pmt, int update) {
         d->cat_owner = ad->id;
     }
 
-    // Map mandatory PIDs: PAT maps to ddci 0; CAT(1) and TDT(20) bind
-    // exclusively to cat_owner (no ddpid 2/21 spill across tuners).
+    // Map mandatory PIDs: PAT and CAT(1) map to ddci 0 (generated); CAT
+    // and TDT(20) bind to cat_owner only (no ddpid 21 spill across tuners).
     for (const int pid : DDCI_TABLE_PIDS) {
         if (ddci_is_owner_table_pid(pid) && d->cat_owner != ad->id)
             continue;
@@ -1872,8 +1875,8 @@ int ddci_process_ts(adapter *ad, ddci_device_t *d) {
             continue;
         pid = PID_FROM_TS(b);
         dpid = ad_dd_pids[pid];
-        // Unmapped, or pid 0: the tuner PAT drops here, the CAM gets
-        // the generated one (source PIDs would mislead it).
+        // Unmapped, or generated PSI (PAT, CAT, SDT, EIT): the source drops
+        // here, the CAM gets the generated tables (source PIDs mislead it).
         if (dpid == 0)
             continue;
 
@@ -2149,6 +2152,7 @@ static int ddci_open_enigma(adapter *ad, ddci_device_t *d) {
     d->last_pat = 0;
     d->psi_changed = false;
     d->tid = d->ver = d->sdt_ver = d->sdt_data_mask = 0;
+    d->cat_ver = d->cat_cc = 0;
     reset_cat_owner(d);
     {
         // Same push_mutex as every other backlog user; d->mutex
@@ -2254,6 +2258,7 @@ int ddci_open_device(adapter *ad) {
     d->last_pat = 0;
     d->psi_changed = false;
     d->tid = d->ver = d->sdt_ver = d->sdt_data_mask = 0;
+    d->cat_ver = d->cat_cc = 0;
     reset_cat_owner(d);
     {
         // Same push_mutex as every other backlog user; d->mutex
@@ -2274,29 +2279,32 @@ fe_delivery_system_t ddci_delsys(int, int, fe_delivery_system_t *) {
 
 std::string ddci_name(int, int) { return ""; }
 
-// True when a PMT on this mapping streams pid, so it is not only an EMM.
-static bool pid_in_pmts(const ddci_mapping_table_t &m) {
-    for (int id : m.pmt) {
-        SPMT *p = get_pmt(id);
-        if (!p || p->adapter != m.ad)
-            continue;
-        if (p->pid == m.pid)
+// True when PMT id on adapter ad streams pid (PMT, ES or ECM).
+static bool pmt_streams(int id, int ad, int pid) {
+    SPMT *p = get_pmt(id);
+    if (!p || p->adapter != ad)
+        return false;
+    if (p->pid == pid)
+        return true;
+    for (const auto &sp : p->stream_pids)
+        if (sp.pid == pid)
             return true;
-        for (const auto &sp : p->stream_pids)
-            if (sp.pid == m.pid)
-                return true;
-        for (int i = 0; i < p->caids; i++)
-            if (p->ca[i]->pid == m.pid)
-                return true;
-    }
+    for (int i = 0; i < p->caids; i++)
+        if (p->ca[i]->pid == pid)
+            return true;
     return false;
 }
 
-// Stops sending an EMM pid that left the owner's CAT; streams keep theirs.
+// Stops sending an EMM pid that left the owner's CAT. Streams keep it,
+// minus the slot 0 PMT id the EMM was mapped under, so it goes with them.
 static void release_emm(ddci_device_t *d, int ad, int pid) {
     d->emm_pids.erase(MAKE_KEY(ad, pid));
     auto it = d->mapping.find(MAKE_KEY(ad, pid));
-    if (it == d->mapping.end() || pid_in_pmts(it->second))
+    if (it == d->mapping.end())
+        return;
+    std::erase_if(it->second.pmt,
+                  [ad, pid](int id) { return !pmt_streams(id, ad, pid); });
+    if (!it->second.pmt.empty())
         return;
     release_mapping_entry(d, ad, -1, &it->second);
     d->mapping.erase(it);
@@ -2309,7 +2317,7 @@ int ddci_create_cat(ddci_device_t *d, uint8_t *b) {
     b[6] = static_cast<uint8_t>(0xC1 | (d->cat_ver << 1));
     b[7] = b[8] = 0;
     int len = 9;
-    memcpy(b + len, d->cat_desc.data(), d->cat_desc.size());
+    std::ranges::copy(d->cat_desc, b + len);
     len += static_cast<int>(d->cat_desc.size());
     // section_length counts from after itself through the CRC
     b[2] = static_cast<uint8_t>(0xB0 | (len >> 8));

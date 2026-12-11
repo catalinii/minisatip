@@ -2683,6 +2683,8 @@ int test_ddci_cat_only_cam_caids() {
     SPMT *p1 = create_pmt(1, 4000, 4001, 4002, 0x100, 0x100);
     ASSERT_EQUAL(ddci_process_pmt(&a1, p1, 0), TABLES_RESULT_OK, "p1");
     ASSERT(!psi_has_cat(&d, &a1), "no CAT before the owner's arrives");
+    uint8_t empty[16];
+    ASSERT_EQUAL(ddci_create_cat(&d, empty), 13, "an empty CAT is header+CRC");
     f->adapter = 1;
     ddci_process_cat(0, emm_cat, sizeof(emm_cat), &d);
     ASSERT(get_pid_mapping_allddci(1, 49) != -1, "188A EMM pid 49 mapped");
@@ -2706,6 +2708,8 @@ int test_ddci_cat_only_cam_caids() {
 
     ddci_del_pmt(&a1, p1);
     ASSERT(d.mapping.empty(), "nothing left mapped");
+    ASSERT(!d.has_cat_owner && !d.cat_processed && d.cat_desc.empty(),
+           "the idle device keeps no CAT state");
     emm_fixture_reset();
     return 0;
 }
@@ -2830,6 +2834,43 @@ int test_ddci_cat_section_limit() {
     return 0;
 }
 
+// A dropped EMM pid streamed outside slot 0 is released with its stream.
+int test_ddci_cat_dropped_emm_no_leak() {
+    ddci_device_t d = {};
+    ca_device_t ca = {};
+    adapter a0 = {}, a1 = {};
+    SFilter *f = new SFilter();
+    create_adapter(&a0, 0);
+    create_adapter(&a1, 1);
+    emm_fixture(&d, &ca, f);
+
+    SPMT *p1 = create_pmt(1, 4600, 4601, 4602, 0x100, 0x100);
+    SPMT *p1b = create_pmt(1, 4700, 49, 4702, 0x100, 0x100);
+    ASSERT_EQUAL(ddci_process_pmt(&a1, p1, 0), TABLES_RESULT_OK, "p1");
+    ASSERT_EQUAL(ddci_process_pmt(&a1, p1b, 0), TABLES_RESULT_OK, "p1b");
+    ASSERT_EQUAL(d.pmt[1].id, p1b->id, "p1b holds slot 1");
+    f->adapter = 1;
+    ddci_process_cat(0, emm_cat, sizeof(emm_cat), &d);
+    ddci_del_pmt(&a1, p1);
+    ASSERT(d.pmt[0].id == -1 && d.cat_owner == 1, "slot 0 empty, ad 1 owns");
+
+    uint8_t cat[sizeof(emm_cat)];
+    memcpy(cat, emm_cat, sizeof(cat));
+    cat[5] = 0xc7; // version 3, still listing pid 49
+    ddci_process_cat(0, cat, sizeof(cat), &d);
+    bump_emm_cat(cat);
+    cat[5] = 0xc9; // version 4: pid 49 leaves for 50
+    ddci_process_cat(0, cat, sizeof(cat), &d);
+    ASSERT(get_pid_mapping_allddci(1, 49) != -1, "p1b still streams pid 49");
+
+    ddci_del_pmt(&a1, p1b);
+    ASSERT_EQUAL(get_pid_mapping_allddci(1, 49), -1,
+                 "pid 49 goes with its last stream");
+    ASSERT(d.mapping.empty(), "nothing left mapped");
+    emm_fixture_reset();
+    return 0;
+}
+
 // With -disable_cat nothing from the CAT reaches the CAM.
 int test_ddci_cat_disabled() {
     ddci_device_t d = {};
@@ -2848,6 +2889,9 @@ int test_ddci_cat_disabled() {
     ASSERT(!d.cat_processed && d.emm_pids.empty(), "CAT not processed");
     ASSERT_EQUAL(get_pid_mapping_allddci(1, 49), -1, "no EMM pid mapped");
     ASSERT(!psi_has_cat(&d, &a1), "no CAT sent");
+    auto m1 = d.mapping.find(MAKE_KEY(1, 1));
+    ASSERT(m1 != d.mapping.end() && m1->second.filter_id == -1,
+           "PID 1 is owned but not filtered");
 
     ddci_del_pmt(&a1, p1);
     emm_fixture_reset();
@@ -4266,6 +4310,8 @@ int main() {
               "testing a taken EMM pid is remapped in the CAT");
     TEST_FUNC(test_ddci_cat_section_limit(),
               "testing the CAT stays within one 1024-byte section");
+    TEST_FUNC(test_ddci_cat_dropped_emm_no_leak(),
+              "testing a dropped EMM pid outside slot 0 does not leak");
     TEST_FUNC(test_ddci_cat_disabled(), "testing disable_cat sends no CAT");
     TEST_FUNC(test_emm_pids_leave_with_their_adapter(),
               "testing EMM pids leave with their adapter");
