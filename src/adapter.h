@@ -7,6 +7,7 @@
 #include <atomic>
 #include <string>
 #include <unordered_set>
+#include <vector>
 typedef struct ca_device ca_device_t;
 
 #define MAX_ADAPTERS 100
@@ -72,6 +73,11 @@ typedef struct struct_pid {
 } SPid;
 
 typedef struct struct_adapter adapter;
+struct dvb_frontend {
+    int number;
+    std::array<fe_delivery_system_t, MAX_DELSYS> sys{};
+};
+
 struct struct_adapter {
     // is_adapter_active() and others read it without the adapter lock
     std::atomic<char> enabled = 0;
@@ -79,6 +85,11 @@ struct struct_adapter {
     char type; // available on the system
     int fe = -1, dmx, dvr = -1;
     int pa, fn;
+    std::vector<dvb_frontend> dvb_frontends;
+    int active_frontend = -1;
+    bool dvb_frontends_probed = false;
+    bool dvb_frontends_probe_started = false;
+    bool dvb_frontends_manual_systems = false;
     // flags
 
     char slow_dev;
