@@ -49,6 +49,36 @@ extern void clear_pmt_for_adapter(int aid);
 extern int process_pat(int filter, unsigned char *b, int len, void *opaque);
 extern int process_pmt(int filter, unsigned char *b, int len, void *opaque);
 #endif
+extern int dvb_frontend_for_system(const std::vector<dvb_frontend> &frontends,
+                                   int current, fe_delivery_system_t sys);
+extern void dvb_merge_frontend_systems(fe_delivery_system_t *systems,
+                                       const dvb_frontend &frontend);
+
+int test_shared_frontend_systems() {
+    constexpr auto dvbt2 = static_cast<fe_delivery_system_t>(SYS_DVBT2);
+    dvb_frontend satellite{0, {SYS_DVBS, SYS_DVBS2}};
+    dvb_frontend terrestrial{1, {SYS_DVBT, dvbt2, SYS_DVBC_ANNEX_A}};
+    std::vector<dvb_frontend> frontends{satellite, terrestrial};
+    fe_delivery_system_t systems[MAX_DELSYS]{};
+
+    dvb_merge_frontend_systems(systems, satellite);
+    dvb_merge_frontend_systems(systems, terrestrial);
+    dvb_merge_frontend_systems(systems, satellite);
+    ASSERT(systems[0] == SYS_DVBS && systems[1] == SYS_DVBS2 &&
+               systems[2] == SYS_DVBT && systems[3] == dvbt2 &&
+               systems[4] == SYS_DVBC_ANNEX_A &&
+               systems[5] == SYS_UNDEFINED,
+           "shared frontend delivery systems must be combined without duplicates");
+    ASSERT(dvb_frontend_for_system(frontends, 0, dvbt2) == 1,
+           "terrestrial requests select the terrestrial frontend");
+    ASSERT(dvb_frontend_for_system(frontends, 1, SYS_DVBS2) == 0,
+           "satellite requests switch back to the satellite frontend");
+    ASSERT(dvb_frontend_for_system(frontends, 1, SYS_DVBC_ANNEX_A) == 1,
+           "requests keep the current frontend when possible");
+    ASSERT(dvb_frontend_for_system(frontends, 0, SYS_ATSC) == -1,
+           "unsupported delivery systems must not select a frontend");
+    return 0;
+}
 
 static int lock_recovery_wakeup_calls;
 
@@ -1008,6 +1038,8 @@ int main() {
     opts.debug = 255;
     strcpy(thread_info[thread_index].thread_name, "test_dvb");
 
+    TEST_FUNC(test_shared_frontend_systems(),
+              "test shared frontend delivery systems");
     TEST_FUNC(test_detect_dvb_parameters_pids_bounds(),
               "test detect_dvb_parameters drops out-of-range pids");
     TEST_FUNC(test_detect_dvb_parameters_numeric_bounds(),
