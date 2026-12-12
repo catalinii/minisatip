@@ -92,6 +92,11 @@ typedef struct ddci_device {
     int cat_processed;
     bool has_cat_owner{false};
     int cat_owner{0};
+    int cat_src_ver;               // owner CAT version cat_desc was built from
+    int cat_ver;                   // version of the generated CAT
+    std::vector<uint8_t> cat_desc; // CAM-usable CA descriptors, on ddpids
+    int64_t last_cat;
+    bool cat_changed; // generated CAT changed: send it on the next write
     uint64_t read_index[MAX_ADAPTERS]; // read index per adapter
     int64_t last_pat, last_sdt;
     bool psi_changed; // channel set changed: send PAT/SDT on the next write
@@ -100,7 +105,7 @@ typedef struct ddci_device {
     // (transponder data arriving late) do not re-version the PAT.
     int sdt_ver;
     int sdt_data_mask; // channels with real SDT data at last SDT generation
-    int16_t pat_cc, sdt_cc, eit_cc;
+    int16_t pat_cc, sdt_cc, eit_cc, cat_cc;
     char disable_cat;
     char loopback; // enigma DVR loopback, no sec/ci hardware
     int ci_slot;   // claimed /dev/ciN, -1 until bound
@@ -168,6 +173,8 @@ int push_ts_to_adapter(ddci_device_t *d, adapter *ad, uint16_t *mapping);
 void set_pid_ts(unsigned char *b, int pid);
 int ddci_process_ts(adapter *ad, ddci_device_t *d);
 int ddci_process_cat(int filter, unsigned char *b, int len, void *opaque);
+// Builds the CAT the CAM gets from cat_desc; returns its length.
+int ddci_create_cat(ddci_device_t *d, uint8_t *b);
 int ddci_create_pat(ddci_device_t *d, uint8_t *b);
 int ddci_add_psi(ddci_device_t *d, uint8_t *dst, int len, adapter *ad);
 int ddci_create_sdt(ddci_device_t *d, uint8_t *b);
