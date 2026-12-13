@@ -1997,6 +1997,14 @@ int test_create_pmt_maps_es_ecm_pids() {
     return 0;
 }
 
+// Hands a CAT section to the DDCI as the CAT of filter 0's adapter.
+static int ddci_feed_cat(const uint8_t *b, int len, ddci_device_t *d) {
+    SFilter *f = get_filter(0);
+    SCat cat;
+    store_cat(cat, b, len);
+    return ddci_process_cat(d, f ? f->adapter : 0, cat);
+}
+
 int test_process_cat() {
     // Copied from Wireshark, PID 1 from 10934V @ 0.8W
     uint8_t cat[] = {0x01, 0xb0, 0x21, 0xff, 0xff, 0xc5, 0x00, 0x00, 0x09,
@@ -2020,7 +2028,7 @@ int test_process_cat() {
     filters.slot(0) = f;
 
     // Process the CAT
-    ddci_process_cat(0, cat, sizeof(cat) / sizeof(uint8_t), &d);
+    ddci_feed_cat(cat, sizeof(cat) / sizeof(uint8_t), &d);
 
     // Check that each PID was mapped to the adapter
     ASSERT(get_pid_mapping_allddci(0, 48) != -1, "EMM PID 48 not mapped");
@@ -2064,7 +2072,7 @@ int test_process_cat_fixed_pid_emm_ignored() {
     f->enabled = 1;
     filters.slot(0) = f;
 
-    ddci_process_cat(0, cat, sizeof(cat) / sizeof(uint8_t), &d);
+    ddci_feed_cat(cat, sizeof(cat) / sizeof(uint8_t), &d);
 
     ASSERT(get_pid_mapping_allddci(0, 193) != -1,
            "normal EMM still mapped past a fixed-pid claim");
@@ -2101,7 +2109,7 @@ int test_process_cat_generated_pid_emm_ignored() {
     f->enabled = 1;
     filters.slot(0) = f;
 
-    ddci_process_cat(0, cat, sizeof(cat) / sizeof(uint8_t), &d);
+    ddci_feed_cat(cat, sizeof(cat) / sizeof(uint8_t), &d);
 
     ASSERT(get_pid_mapping_allddci(0, 193) != -1,
            "normal EMM still mapped past a generated-pid claim");
@@ -2686,7 +2694,7 @@ int test_ddci_cat_only_cam_caids() {
     uint8_t empty[16];
     ASSERT_EQUAL(ddci_create_cat(&d, empty), 13, "an empty CAT is header+CRC");
     f->adapter = 1;
-    ddci_process_cat(0, emm_cat, sizeof(emm_cat), &d);
+    ddci_feed_cat(emm_cat, sizeof(emm_cat), &d);
     ASSERT(get_pid_mapping_allddci(1, 49) != -1, "188A EMM pid 49 mapped");
     for (int pid : {48, 193, 194})
         ASSERT_EQUAL(get_pid_mapping_allddci(1, pid), -1,
@@ -2728,17 +2736,17 @@ int test_ddci_cat_version_change() {
     SPMT *p1 = create_pmt(1, 4100, 48, 4102, 0x100, 0x100);
     ASSERT_EQUAL(ddci_process_pmt(&a1, p1, 0), TABLES_RESULT_OK, "p1");
     f->adapter = 1;
-    ddci_process_cat(0, emm_cat, sizeof(emm_cat), &d);
+    ddci_feed_cat(emm_cat, sizeof(emm_cat), &d);
     int ver = d.cat_ver;
     ASSERT(get_pid_mapping_allddci(1, 49) != -1, "EMM pid 49 mapped");
     d.cat_changed = false;
-    ddci_process_cat(0, emm_cat, sizeof(emm_cat), &d);
+    ddci_feed_cat(emm_cat, sizeof(emm_cat), &d);
     ASSERT(d.cat_ver == ver && !d.cat_changed, "a repeat changes nothing");
 
     uint8_t cat[sizeof(emm_cat)];
     bump_emm_cat(cat);
     cat[13] = 0x33; // the 0B00 EMM leaves pid 48 too
-    ddci_process_cat(0, cat, sizeof(cat), &d);
+    ddci_feed_cat(cat, sizeof(cat), &d);
     ASSERT_EQUAL(get_pid_mapping_allddci(1, 49), -1, "old EMM pid 49 gone");
     ASSERT(get_pid_mapping_allddci(1, 50) != -1, "new EMM pid 50 mapped");
     ASSERT(d.emm_pids.count(MAKE_KEY(1, 50)) &&
@@ -2774,7 +2782,7 @@ int test_ddci_cat_emm_pid_remapped() {
     ASSERT(get_pid_mapping_allddci(2, 49, &dpid) == 0 && dpid == 49,
            "ad 2's stream holds ddpid 49");
     f->adapter = 1;
-    ddci_process_cat(0, emm_cat, sizeof(emm_cat), &d);
+    ddci_feed_cat(emm_cat, sizeof(emm_cat), &d);
     ASSERT(get_pid_mapping_allddci(1, 49, &dpid) == 0 && dpid != 49,
            "the owner's EMM pid 49 moves");
     ASSERT(get_pid_mapping_allddci(1, 48) != -1, "the other EMMs still map");
@@ -2816,7 +2824,7 @@ int test_ddci_cat_section_limit() {
     SPMT *p1 = create_pmt(1, 4500, 4501, 4502, 0x100, 0x100);
     ASSERT_EQUAL(ddci_process_pmt(&a1, p1, 0), TABLES_RESULT_OK, "p1");
     f->adapter = 1;
-    ddci_process_cat(0, cat.data(), static_cast<int>(cat.size()), &d);
+    ddci_feed_cat(cat.data(), static_cast<int>(cat.size()), &d);
     ASSERT_EQUAL((int)d.cat_desc.size(), 3 * 257, "three descriptors fit");
     for (int pid : {300, 301, 302})
         ASSERT(get_pid_mapping_allddci(1, pid) != -1, "kept EMM mapped");
@@ -2850,23 +2858,50 @@ int test_ddci_cat_dropped_emm_no_leak() {
     ASSERT_EQUAL(ddci_process_pmt(&a1, p1b, 0), TABLES_RESULT_OK, "p1b");
     ASSERT_EQUAL(d.pmt[1].id, p1b->id, "p1b holds slot 1");
     f->adapter = 1;
-    ddci_process_cat(0, emm_cat, sizeof(emm_cat), &d);
+    ddci_feed_cat(emm_cat, sizeof(emm_cat), &d);
     ddci_del_pmt(&a1, p1);
     ASSERT(d.pmt[0].id == -1 && d.cat_owner == 1, "slot 0 empty, ad 1 owns");
 
     uint8_t cat[sizeof(emm_cat)];
     memcpy(cat, emm_cat, sizeof(cat));
     cat[5] = 0xc7; // version 3, still listing pid 49
-    ddci_process_cat(0, cat, sizeof(cat), &d);
+    ddci_feed_cat(cat, sizeof(cat), &d);
     bump_emm_cat(cat);
     cat[5] = 0xc9; // version 4: pid 49 leaves for 50
-    ddci_process_cat(0, cat, sizeof(cat), &d);
+    ddci_feed_cat(cat, sizeof(cat), &d);
     ASSERT(get_pid_mapping_allddci(1, 49) != -1, "p1b still streams pid 49");
 
     ddci_del_pmt(&a1, p1b);
     ASSERT_EQUAL(get_pid_mapping_allddci(1, 49), -1,
                  "pid 49 goes with its last stream");
     ASSERT(d.mapping.empty(), "nothing left mapped");
+    emm_fixture_reset();
+    return 0;
+}
+
+// The CAT reaches the DDCI only from an adapter whose pid 1 it maps.
+int test_ddci_cat_op_needs_pid1() {
+    ddci_device_t d = {};
+    ca_device_t ca = {};
+    adapter a0 = {}, a1 = {};
+    SFilter *f = new SFilter();
+    create_adapter(&a0, 0);
+    create_adapter(&a1, 1);
+    emm_fixture(&d, &ca, f);
+
+    ASSERT_EQUAL(store_cat(a0.cat, emm_cat, sizeof(emm_cat)), 1, "a0 CAT");
+    ddci_cat(&a0);
+    ASSERT(!d.cat_processed, "an adapter without DDCI PMTs fed the CAM");
+
+    SPMT *p1 = create_pmt(1, 4500, 4501, 4502, 0x100, 0x100);
+    ASSERT_EQUAL(ddci_process_pmt(&a1, p1, 0), TABLES_RESULT_OK, "p1");
+    ASSERT_EQUAL(store_cat(a1.cat, emm_cat, sizeof(emm_cat)), 1, "a1 CAT");
+    ddci_cat(&a1);
+    ASSERT(d.cat_processed, "the owner's CAT did not reach the DDCI");
+    ASSERT(get_pid_mapping_allddci(1, 49) != -1, "EMM pid 49 not mapped");
+    ASSERT_EQUAL(get_pid_mapping_allddci(0, 49), -1, "a0 got an EMM pid");
+
+    ddci_del_pmt(&a1, p1);
     emm_fixture_reset();
     return 0;
 }
@@ -2885,13 +2920,11 @@ int test_ddci_cat_disabled() {
     SPMT *p1 = create_pmt(1, 4400, 4401, 4402, 0x100, 0x100);
     ASSERT_EQUAL(ddci_process_pmt(&a1, p1, 0), TABLES_RESULT_OK, "p1");
     f->adapter = 1;
-    ddci_process_cat(0, emm_cat, sizeof(emm_cat), &d);
+    ddci_feed_cat(emm_cat, sizeof(emm_cat), &d);
     ASSERT(!d.cat_processed && d.emm_pids.empty(), "CAT not processed");
     ASSERT_EQUAL(get_pid_mapping_allddci(1, 49), -1, "no EMM pid mapped");
     ASSERT(!psi_has_cat(&d, &a1), "no CAT sent");
-    auto m1 = d.mapping.find(MAKE_KEY(1, 1));
-    ASSERT(m1 != d.mapping.end() && m1->second.filter_id == -1,
-           "PID 1 is owned but not filtered");
+    ASSERT(d.mapping.count(MAKE_KEY(1, 1)), "PID 1 is still owned");
 
     ddci_del_pmt(&a1, p1);
     emm_fixture_reset();
@@ -2919,7 +2952,7 @@ int test_emm_pids_leave_with_their_adapter() {
     ASSERT(ddci_process_pmt(&a1, pa, 0) == TABLES_RESULT_OK, "PMT a on DDCI");
     ASSERT(d.has_cat_owner && d.cat_owner == 2, "adapter 2 owns CAT");
     f->adapter = 2;
-    ddci_process_cat(0, emm_cat, sizeof(emm_cat), &d);
+    ddci_feed_cat(emm_cat, sizeof(emm_cat), &d);
     ASSERT(get_pid_mapping_allddci(2, 48) != -1, "EMM pid mapped for ad 2");
 
     // Adapter 2 leaves: its EMMs go and adapter 1 is promoted to CAT owner.
@@ -2933,7 +2966,7 @@ int test_emm_pids_leave_with_their_adapter() {
     ASSERT(ddci_process_pmt(&a3, pc, 0) == TABLES_RESULT_OK, "PMT c on DDCI");
     ASSERT(d.pmt[0].id == pc->id, "adapter 3 holds slot 0");
     f->adapter = 1;
-    ddci_process_cat(0, emm_cat, sizeof(emm_cat), &d);
+    ddci_feed_cat(emm_cat, sizeof(emm_cat), &d);
     ASSERT(get_pid_mapping_allddci(1, 48) != -1,
            "adapter 1's CAT takes the EMM pids while slot 0 is adapter 3");
 
@@ -2943,7 +2976,7 @@ int test_emm_pids_leave_with_their_adapter() {
            "adapter 1 is gone, so are its EMM pids");
     ASSERT(d.has_cat_owner && d.cat_owner == 3, "adapter 3 promoted to owner");
     f->adapter = 3;
-    ddci_process_cat(0, emm_cat, sizeof(emm_cat), &d);
+    ddci_feed_cat(emm_cat, sizeof(emm_cat), &d);
     ASSERT(get_pid_mapping_allddci(3, 48) != -1,
            "the promoted owner's CAT maps EMM pids again");
     ddci_del_pmt(&a3, pc);
@@ -2968,7 +3001,7 @@ int test_emm_pids_stay_while_their_adapter_has_a_pmt() {
     ASSERT(ddci_process_pmt(&a1, pa, 0) == TABLES_RESULT_OK, "PMT a on DDCI");
     ASSERT(ddci_process_pmt(&a1, pb, 0) == TABLES_RESULT_OK, "PMT b on DDCI");
     f->adapter = 1;
-    ddci_process_cat(0, emm_cat, sizeof(emm_cat), &d);
+    ddci_feed_cat(emm_cat, sizeof(emm_cat), &d);
     ddci_del_pmt(&a1, pa);
     ASSERT(get_pid_mapping_allddci(1, 48) != -1,
            "PMT b still runs on adapter 1");
@@ -4055,7 +4088,7 @@ int test_process_cat_bounds_and_invalid_pids() {
     // Truncated buffer shorter than declared section_length: ignored.
     uint8_t short_cat[] = {0x01, 0xb0, 0x0f, 0xff, 0xff, 0xc5,
                            0x00, 0x00, 0x09, 0x04, 0x0b, 0x00};
-    ddci_process_cat(0, short_cat, static_cast<int>(sizeof(short_cat)), &d);
+    ddci_feed_cat(short_cat, static_cast<int>(sizeof(short_cat)), &d);
     ASSERT_EQUAL(d.cat_processed, 0, "truncated CAT must be rejected");
 
     // CRC starts with 0x09 0x04 (would look like a CA descriptor if OOB),
@@ -4067,7 +4100,7 @@ int test_process_cat_bounds_and_invalid_pids() {
         0x09, 0x04, 0x0b, 0x00, 0xe0, 0x32,             // valid PID 50
         0x09, 0x04, 0x0b, 0x00,                         // 4B CRC starting 0x09
     };
-    ddci_process_cat(0, cat, static_cast<int>(sizeof(cat)), &d);
+    ddci_feed_cat(cat, static_cast<int>(sizeof(cat)), &d);
     ASSERT_EQUAL(d.cat_processed, 1, "valid CAT processed");
     ASSERT(get_pid_mapping_allddci(0, 50) != -1, "valid EMM PID 50 mapped");
     ASSERT_EQUAL(get_pid_mapping_allddci(0, 25), -1, "EMM PID < 32 skipped");
@@ -4120,12 +4153,12 @@ int test_ddci_cat_tdt_single_owner_handover() {
 
     // Non-owner CAT is ignored; owner CAT installs EMMs.
     f->adapter = 2;
-    ddci_process_cat(0, emm_cat, sizeof(emm_cat), &d);
+    ddci_feed_cat(emm_cat, sizeof(emm_cat), &d);
     ASSERT_EQUAL(d.cat_processed, 0, "non-owner CAT ignored");
     ASSERT_EQUAL(get_pid_mapping_allddci(2, 48), -1, "non-owner EMM ignored");
 
     f->adapter = 1;
-    ddci_process_cat(0, emm_cat, sizeof(emm_cat), &d);
+    ddci_feed_cat(emm_cat, sizeof(emm_cat), &d);
     ASSERT_EQUAL(d.cat_processed, 1, "owner CAT processed");
     ASSERT(get_pid_mapping_allddci(1, 48) != -1, "owner EMM mapped");
 
@@ -4148,7 +4181,7 @@ int test_ddci_cat_tdt_single_owner_handover() {
     ASSERT(get_pid_mapping_allddci(2, 20, &dpid) == 0 && dpid == 20,
            "promoted ad 2 holds ddpid 20");
     f->adapter = 2;
-    ddci_process_cat(0, emm_cat, sizeof(emm_cat), &d);
+    ddci_feed_cat(emm_cat, sizeof(emm_cat), &d);
     ASSERT(get_pid_mapping_allddci(2, 48) != -1, "promoted ad 2 EMM mapped");
 
     ddci_del_pmt(&a2, p2);
@@ -4313,6 +4346,8 @@ int main() {
     TEST_FUNC(test_ddci_cat_dropped_emm_no_leak(),
               "testing a dropped EMM pid outside slot 0 does not leak");
     TEST_FUNC(test_ddci_cat_disabled(), "testing disable_cat sends no CAT");
+    TEST_FUNC(test_ddci_cat_op_needs_pid1(),
+              "testing the CAT reaches the DDCI only via its pid 1 mapping");
     TEST_FUNC(test_emm_pids_leave_with_their_adapter(),
               "testing EMM pids leave with their adapter");
     TEST_FUNC(test_emm_pids_stay_while_their_adapter_has_a_pmt(),

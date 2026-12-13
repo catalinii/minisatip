@@ -145,6 +145,16 @@ void tables_ca_ts(adapter *ad) {
     }
 }
 
+void tables_ca_cat(adapter *ad) {
+    int mask = 1;
+    for (int i = 0; i < nca; i++) {
+        SCA_op *op = ca[i].op.load();
+        if (ca[i].enabled && (ad->ca_mask & mask) && op->ca_cat)
+            op->ca_cat(ad);
+        mask <<= 1;
+    }
+}
+
 void add_caid_mask(int ica, int aid, int caid, int mask) {
     int i;
     adapter *ad = get_adapter(aid);

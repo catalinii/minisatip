@@ -1071,7 +1071,8 @@ SCA_op dvbapi = {.ca_add_pid = NULL,
                  .ca_del_pmt = dvbapi_del_pmt,
                  .ca_init_dev = dvbapi_init_dev,
                  .ca_close_dev = NULL,
-                 .ca_ts = dvbapi_ts};
+                 .ca_ts = dvbapi_ts,
+                 .ca_cat = NULL};
 
 void register_dvbapi() { dvbapi_ca = add_ca(&dvbapi); }
 

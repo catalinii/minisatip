@@ -1791,6 +1791,7 @@ void clear_pmt_for_adapter(int aid) {
         set_filter_flags(ad->pat_filter, FILTER_PERMANENT | FILTER_CRC);
         set_filter_mask(ad->sdt_filter, filter, mask);
         set_filter_flags(ad->sdt_filter, FILTER_PERMANENT | FILTER_CRC);
+        ad->cat = SCat{};
     }
     ad->active_pmts = 0;
     return;
@@ -1927,6 +1928,73 @@ void pmt_add_active_pmt(adapter *ad, int pmt_id) {
         if (pmt->state == PMT_CACHED)
             pmt->state = PMT_STOPPED;
     }
+}
+
+// Lists the CA descriptors of a CAT section; returns its version, -1 if the
+// section is not a CAT or is truncated.
+int parse_cat(const uint8_t *b, int len, std::vector<SCatEntry> &entries) {
+    entries.clear();
+    if (!b || len < 12 || b[0] != 1)
+        return -1;
+    int cat_len = ((b[1] & 0x0F) << 8) | b[2];
+    if (cat_len < 9 || cat_len > 1500 || cat_len + 3 > len)
+        return -1;
+    // Descriptors start at b[8] and span cat_len minus 5 header and 4 CRC
+    // bytes.
+    int desc_len = cat_len - 9;
+    const uint8_t *p = b + 8;
+    for (int i = 0, k = 0, es_len = 0; i + 2 <= desc_len; i += es_len, k++) {
+        es_len = p[i + 1] + 2;
+        if (i + es_len > desc_len)
+            break;
+        if (p[i] != 9 || es_len < 6)
+            continue;
+        entries.push_back({k, p[i + 2] * 256 + p[i + 3],
+                           (p[i + 4] & 0x1F) * 256 + p[i + 5], 8 + i, es_len});
+    }
+    return (b[5] & 0x3E) >> 1;
+}
+
+// Keeps cat up to date with a CAT section: 1 when it changed, 0 for a
+// repeat, -1 when it is no valid CAT.
+int store_cat(SCat &cat, const uint8_t *b, int len) {
+    if (!b || len < 3)
+        return -1;
+    int sec_len = (((b[1] & 0x0F) << 8) | b[2]) + 3;
+    if (sec_len > len)
+        return -1;
+    std::span<const uint8_t> sec(b, static_cast<size_t>(sec_len));
+    if (cat.ver >= 0 && std::ranges::equal(cat.section, sec))
+        return 0;
+    std::vector<SCatEntry> entries;
+    int ver = parse_cat(b, sec_len, entries);
+    if (ver < 0)
+        return -1;
+    cat.ver = ver;
+    cat.section.assign(sec.begin(), sec.end());
+    cat.entries = std::move(entries);
+    return 1;
+}
+
+// The adapter's one CAT filter: keeps the CAT and hands each section to the
+// CAs, so DDCI sees the repeats it waits for after an owner change.
+int process_cat(int, unsigned char *b, int len, void *opaque) {
+    adapter *ad = (adapter *)opaque;
+    if (!ad->enabled)
+        return 0;
+    int changed = store_cat(ad->cat, b, len);
+    if (changed < 0)
+        return 0;
+    if (changed) {
+        LOG("CAT AD %d version %d, %zu CA descriptors", ad->id, ad->cat.ver,
+            ad->cat.entries.size());
+        for (const auto &e : ad->cat.entries)
+            LOG("CAT AD %d: CAID %04X EMM pid %d", ad->id, e.caid, e.pid);
+    }
+#ifndef DISABLE_TABLES
+    tables_ca_cat(ad);
+#endif
+    return 0;
 }
 
 int process_pat(int filter, unsigned char *b, int len, void *opaque) {
@@ -2510,6 +2578,10 @@ int pmt_tune(adapter *ad) {
 
     if (ad->sdt_filter == -1)
         ad->sdt_filter = add_filter(ad->id, 17, (void *)process_sdt, ad,
+                                    FILTER_PERMANENT | FILTER_CRC);
+
+    if (ad->cat_filter == -1)
+        ad->cat_filter = add_filter(ad->id, 1, (void *)process_cat, ad,
                                     FILTER_PERMANENT | FILTER_CRC);
 
     clear_pmt_for_adapter(ad->id);
