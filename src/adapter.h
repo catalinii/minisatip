@@ -5,10 +5,29 @@
 
 #include <array>
 #include <atomic>
+#include <optional>
 #include <string>
 #include <unordered_set>
 #include <vector>
 typedef struct ca_device ca_device_t;
+
+// A CA descriptor of a CAT: pos counts every descriptor, offset is from b[0]
+struct SCatEntry {
+    int pos, caid, pid, offset, len;
+};
+
+// The last CAT section of an adapter; ver is -1 until one arrives
+struct SCat {
+    int ver = -1;
+    std::vector<uint8_t> section;
+    std::vector<SCatEntry> entries;
+};
+
+// The current CAT assembled section by section; done is the last complete one
+struct SCatTable {
+    int ver = -1, last = -1, done = -1;
+    std::vector<std::optional<std::vector<SCatEntry>>> parts;
+};
 
 #define MAX_ADAPTERS 100
 #define MAX_SOURCES 64
@@ -175,6 +194,12 @@ struct struct_adapter {
     // keeps the PMTs that are present in the PAT
     int active_pmt[MAX_PMT_FOR_ADAPTER];
     int active_pmts;
+    // The CAT filter exists only while DDCI maps this adapter's pid 1
+    int cat_filter;
+    std::atomic<int> cat_users{0};
+    int64_t cat_retry = 0; // a failed CAT filter is tried again from then
+    SCat cat;              // kept by process_cat() under the adapter lock
+    SCatTable cat_table;
 #endif
 
     int (*set_pid)(adapter *ad, int i_pid);

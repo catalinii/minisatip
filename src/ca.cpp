@@ -4500,6 +4500,7 @@ SCA_op dvbca = {
     .ca_init_dev = dvbca_init_dev,
     .ca_close_dev = dvbca_close_dev,
     .ca_ts = NULL,
+    .ca_cat = nullptr,
 };
 
 int ca_reconnect(void *) {

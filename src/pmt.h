@@ -245,6 +245,15 @@ static inline SFilter *get_filter(int id) {
 }
 int process_pmt(int filter, unsigned char *b, int len, void *opaque);
 int process_sdt(int filter, unsigned char *sdt, int len, void *opaque);
+int process_cat(int filter, unsigned char *b, int len, void *opaque);
+int parse_cat(const uint8_t *b, int len, std::vector<SCatEntry> &entries);
+int store_cat(SCat &cat, const uint8_t *b, int len);
+bool add_cat_section(SCatTable &table, const SCat &cat);
+void update_cat_filter(adapter *ad);
+void release_cat_filter(adapter *ad);
+void cat_filter_users(int aid, int delta);
+// Reserved SI pids (< 32) and the null pid carry no EMMs
+static inline bool valid_emm_pid(int pid) { return pid >= 32 && pid < 0x1FFF; }
 void pmt_pid_del(adapter *ad, int pid);
 void pmt_pid_add(adapter *ad, int pid);
 void pmt_pid_updated_pids(adapter *ad);

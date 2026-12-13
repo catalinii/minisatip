@@ -122,6 +122,7 @@ adapter *adapter_alloc() {
     // filter for pid 0
     ad->pat_filter = -1;
     ad->sdt_filter = -1;
+    ad->cat_filter = -1;
 #endif
     return ad;
 }
@@ -432,6 +433,9 @@ int close_adapter(int na) {
     // close all streams attached to this adapter
     //	close_streams_for_adapter (na, -1);
     mark_pids_deleted(na, PID_STREAM_ID_UNDEFINED, NULL);
+#ifndef DISABLE_PMT
+    release_cat_filter(ad);
+#endif
     update_pids(na);
     ad->enabled = 0;
     if (ad->close)
