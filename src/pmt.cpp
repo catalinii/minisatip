@@ -1608,6 +1608,7 @@ int pmt_process_stream(adapter *ad) {
                 process_filters(ad, b, p);
         }
     }
+    update_cat_filter(ad);
 #ifndef DISABLE_TABLES
     start_active_pmts(ad);
     stream_statistics(ad);
@@ -1791,6 +1792,8 @@ void clear_pmt_for_adapter(int aid) {
         set_filter_flags(ad->pat_filter, FILTER_PERMANENT | FILTER_CRC);
         set_filter_mask(ad->sdt_filter, filter, mask);
         set_filter_flags(ad->sdt_filter, FILTER_PERMANENT | FILTER_CRC);
+        ad->cat = SCat{};
+        ad->cat_table = SCatTable{};
     }
     ad->active_pmts = 0;
     return;
@@ -1927,6 +1930,138 @@ void pmt_add_active_pmt(adapter *ad, int pmt_id) {
         if (pmt->state == PMT_CACHED)
             pmt->state = PMT_STOPPED;
     }
+}
+
+// Lists the CA descriptors of a CAT section; returns its version, -1 if the
+// section is not a CAT or is truncated.
+int parse_cat(const uint8_t *b, int len, std::vector<SCatEntry> &entries) {
+    entries.clear();
+    if (!b || len < 12 || b[0] != 1)
+        return -1;
+    int cat_len = ((b[1] & 0x0F) << 8) | b[2];
+    if (cat_len < 9 || cat_len > 1500 || cat_len + 3 > len)
+        return -1;
+    // Descriptors start at b[8] and span cat_len minus 5 header and 4 CRC
+    // bytes.
+    int desc_len = cat_len - 9;
+    const uint8_t *p = b + 8;
+    for (int i = 0, k = 0, es_len = 0; i + 2 <= desc_len; i += es_len, k++) {
+        es_len = p[i + 1] + 2;
+        if (i + es_len > desc_len)
+            break;
+        if (p[i] != 9 || es_len < 6)
+            continue;
+        entries.push_back({k, p[i + 2] * 256 + p[i + 3],
+                           (p[i + 4] & 0x1F) * 256 + p[i + 5], 8 + i, es_len});
+    }
+    return (b[5] & 0x3E) >> 1;
+}
+
+// Keeps cat up to date with a CAT section: 1 when it changed, 0 for a
+// repeat, -1 when it is no valid CAT.
+int store_cat(SCat &cat, const uint8_t *b, int len) {
+    if (!b || len < 3)
+        return -1;
+    int sec_len = (((b[1] & 0x0F) << 8) | b[2]) + 3;
+    if (sec_len > len)
+        return -1;
+    std::span<const uint8_t> sec(b, static_cast<size_t>(sec_len));
+    if (cat.ver >= 0 && std::ranges::equal(cat.section, sec))
+        return 0;
+    std::vector<SCatEntry> entries;
+    int ver = parse_cat(b, sec_len, entries);
+    if (ver < 0)
+        return -1;
+    cat.ver = ver;
+    cat.section.assign(sec.begin(), sec.end());
+    cat.entries = std::move(entries);
+    return 1;
+}
+
+// Adds a section to the CAT being assembled; true once a new current version
+// is complete. A next CAT (current_next_indicator 0) does not count.
+bool add_cat_section(SCatTable &table, const SCat &cat) {
+    if (cat.ver < 0 || cat.section.size() < 8 || !(cat.section[5] & 1))
+        return false;
+    int num = cat.section[6], last = cat.section[7];
+    if (num > last)
+        return false;
+    if (cat.ver != table.ver || last != table.last) {
+        if (cat.ver == table.done)
+            table.done = -1;
+        table.ver = cat.ver;
+        table.last = last;
+        table.parts.assign(static_cast<size_t>(last) + 1, std::nullopt);
+    }
+    table.parts[static_cast<size_t>(num)] = cat.entries;
+    if (table.ver == table.done ||
+        std::ranges::any_of(table.parts, [](const auto &p) { return !p; }))
+        return false;
+    table.done = table.ver;
+    return true;
+}
+
+// The adapter's one CAT filter: hands each section to the CAs, so DDCI sees
+// the repeats it waits for after an owner change.
+int process_cat(int, unsigned char *b, int len, void *opaque) {
+    adapter *ad = static_cast<adapter *>(opaque);
+    if (!ad->enabled)
+        return 0;
+    int changed = store_cat(ad->cat, b, len);
+    if (changed < 0)
+        return 0;
+    if (changed && add_cat_section(ad->cat_table, ad->cat)) {
+        LOG("CAT AD %d version %d, %d sections", ad->id, ad->cat_table.done,
+            ad->cat_table.last + 1);
+        for (const auto &part : ad->cat_table.parts)
+            for (const auto &e : *part)
+                LOG("CAT AD %d: CAID %04X EMM pid %d", ad->id, e.caid, e.pid);
+    }
+#ifndef DISABLE_TABLES
+    tables_ca_cat(ad);
+#endif
+    return 0;
+}
+
+// The CAT filter is needed while DDCI maps the adapter's pid 1
+static bool cat_wanted(const adapter *ad) { return ad->cat_users > 0; }
+
+// Frees the CAT filter and the CAT; also when the adapter closes, the next
+// tune adds it again
+void release_cat_filter(adapter *ad) {
+    if (ad->cat_filter >= 0)
+        del_filter(ad->cat_filter);
+    ad->cat_filter = -1;
+    ad->cat = SCat{};
+    ad->cat_table = SCatTable{};
+}
+
+// Adds the CAT filter while it is needed and drops it afterwards; a failed
+// add is tried again a second later.
+void update_cat_filter(adapter *ad) {
+    bool want = cat_wanted(ad);
+    if (want == (ad->cat_filter >= 0))
+        return;
+    if (!want) {
+        release_cat_filter(ad);
+        return;
+    }
+    int64_t now = getTick();
+    if (now < ad->cat_retry)
+        return;
+    ad->cat_filter = add_filter(ad->id, 1, (void *)process_cat, ad,
+                                FILTER_PERMANENT | FILTER_CRC);
+    if (ad->cat_filter < 0) {
+        LOG0("AD %d: no free filter for the CAT, trying again in 1 s", ad->id);
+        ad->cat_retry = now + 1000;
+    }
+}
+
+// DDCI counts its pid 1 mappings; the adapter's thread adds the filter
+void cat_filter_users(int aid, int delta) {
+    adapter *ad = get_adapter_slot(aid);
+    if (ad)
+        ad->cat_users += delta;
 }
 
 int process_pat(int filter, unsigned char *b, int len, void *opaque) {
@@ -2512,6 +2647,7 @@ int pmt_tune(adapter *ad) {
         ad->sdt_filter = add_filter(ad->id, 17, (void *)process_sdt, ad,
                                     FILTER_PERMANENT | FILTER_CRC);
 
+    update_cat_filter(ad);
     clear_pmt_for_adapter(ad->id);
     return 0;
 }

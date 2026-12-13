@@ -405,7 +405,8 @@ static SCA_op fake_ca_op = {.ca_add_pid = NULL,
                             .ca_del_pmt = fake_ca_del_pmt,
                             .ca_init_dev = fake_ca_init_dev,
                             .ca_close_dev = fake_ca_close_dev,
-                            .ca_ts = NULL};
+                            .ca_ts = NULL,
+                            .ca_cat = nullptr};
 
 // Builds a minimal PAT section as process_pat() expects to receive it.
 static int build_pat(uint8_t *b, int tsid, int version, const int *sids,
@@ -467,6 +468,206 @@ static int build_pmt(uint8_t *b, int sid, int version, int pcr, uint16_t caid,
     // version exactly as on the wire.
     copy32(b, 12 + pi_len + 5 * n, crc_32(b, 12 + pi_len + 5 * n));
     return len;
+}
+
+int test_parse_cat() {
+    // Version 5: a private descriptor, CA 0x0664 on 1541, a CA descriptor
+    // too short for a pid, CA 0x1830 on 1542 and one cut off by the section.
+    uint8_t cat[] = {0x01, 0xb0, 0x00, 0xff, 0xff, 0xcb, 0x00, 0x00, 0x5f,
+                     0x02, 0x00, 0x00, 0x09, 0x04, 0x06, 0x64, 0xe6, 0x05,
+                     0x09, 0x02, 0x01, 0x00, 0x09, 0x04, 0x18, 0x30, 0xe6,
+                     0x06, 0x09, 0x04, 0x0b, 0x00, 0x00, 0x00, 0x00, 0x00};
+    cat[2] = sizeof(cat) - 3 - 2; // the last descriptor runs past the end
+    std::vector<SCatEntry> e;
+    ASSERT_EQUAL(parse_cat(cat, sizeof(cat), e), 5, "wrong CAT version");
+    ASSERT_EQUAL(static_cast<int>(e.size()), 2, "expected two CA entries");
+    ASSERT(e[0].pos == 1 && e[0].caid == 0x0664 && e[0].pid == 1541 &&
+               e[0].offset == 12 && e[0].len == 6,
+           "first CA entry wrong");
+    ASSERT(e[1].pos == 3 && e[1].caid == 0x1830 && e[1].pid == 1542 &&
+               e[1].offset == 22,
+           "second CA entry wrong");
+    ASSERT(valid_emm_pid(32) && !valid_emm_pid(31) && !valid_emm_pid(0x1FFF),
+           "valid_emm_pid bounds");
+
+    cat[0] = 0x02;
+    ASSERT_EQUAL(parse_cat(cat, sizeof(cat), e), -1, "a PMT is not a CAT");
+    ASSERT(e.empty(), "a rejected section leaves no entries");
+    cat[0] = 0x01;
+    ASSERT_EQUAL(parse_cat(cat, 20, e), -1, "a truncated CAT was accepted");
+    return 0;
+}
+
+// Builds a CAT section with one CA descriptor per CAID and EMM pid.
+static int build_cat(uint8_t *b, int version, const int *caids, const int *pids,
+                     int n, int sec = 0, int last = 0, bool current = true) {
+    int len = 8 + 6 * n + 4;
+    b[0] = 0x01; // table_id
+    b[1] = 0xb0 | (((len - 3) >> 8) & 0x0f);
+    b[2] = static_cast<uint8_t>((len - 3) & 0xff);
+    b[3] = 0xff; // reserved
+    b[4] = 0xff;
+    b[5] = static_cast<uint8_t>(0xc0 | ((version & 0x1f) << 1) | current);
+    b[6] = static_cast<uint8_t>(sec);
+    b[7] = static_cast<uint8_t>(last);
+    for (int i = 0; i < n; i++) {
+        uint8_t *d = b + 8 + 6 * i;
+        d[0] = 0x09; // CA descriptor
+        d[1] = 4;
+        copy16(d, 2, caids[i]);
+        d[4] = static_cast<uint8_t>(0xe0 | ((pids[i] >> 8) & 0x1f));
+        d[5] = static_cast<uint8_t>(pids[i] & 0xff);
+    }
+    memset(b + 8 + 6 * n, 0, 4); // CRC, not verified on this path
+    return len;
+}
+
+void clear_pmt_for_adapter(int aid);
+static int ca_cat_calls;
+static int count_ca_cat(adapter *) {
+    ca_cat_calls++;
+    return 0;
+}
+
+// The CAT filter keeps the adapter's CAT and hands every section to its CAs.
+int test_process_cat_store() {
+    adapter ad = {};
+    ad.enabled = 1;
+    ad.pat_filter = ad.sdt_filter = ad.cat_filter = -1;
+    a[0] = &ad;
+    SCA_op op = fake_ca_op;
+    op.ca_cat = count_ca_cat;
+    int ica = add_ca(&op);
+    ASSERT(ica >= 0, "could not register the CA");
+    ad.ca_mask = 1 << ica;
+    ca_cat_calls = 0;
+
+    uint8_t cat[64];
+    memset(cat, 0xAA, sizeof(cat));
+    int caids[] = {0x0664};
+    int pids[] = {1541};
+    int len = build_cat(cat, 3, caids, pids, 1);
+    process_cat(0, cat, len + 8, &ad); // bytes past the section are not kept
+    ASSERT_EQUAL(ad.cat.ver, 3, "the CAT was not kept");
+    ASSERT_EQUAL(static_cast<int>(ad.cat.section.size()), len,
+                 "the kept section should end with its CRC");
+    ASSERT(ad.cat.entries.size() == 1 && ad.cat.entries[0].pid == 1541,
+           "the CA descriptor was not parsed");
+    ASSERT_EQUAL(ca_cat_calls, 1, "the CA did not get the CAT");
+    ASSERT_EQUAL(ad.cat_table.done, 3, "the one-section CAT is complete");
+
+    ASSERT_EQUAL(store_cat(ad.cat, cat, len), 0, "a repeat is no change");
+    process_cat(0, cat, len, &ad);
+    ASSERT_EQUAL(ca_cat_calls, 2, "a repeat should reach the CA too");
+
+    int pids2[] = {1600};
+    len = build_cat(cat, 4, caids, pids2, 1);
+    process_cat(0, cat, len, &ad);
+    ASSERT(ad.cat.ver == 4 && ad.cat.entries[0].pid == 1600,
+           "a new CAT version should replace the old one");
+
+    ad.ca_mask = 0;
+    process_cat(0, cat, len, &ad);
+    ASSERT_EQUAL(ca_cat_calls, 3, "a CA not on the adapter got the CAT");
+
+    cat[0] = 0x02;
+    ASSERT_EQUAL(store_cat(ad.cat, cat, len), -1, "a PMT is not a CAT");
+    ASSERT_EQUAL(ad.cat.ver, 4, "a rejected section changed the CAT");
+
+    clear_pmt_for_adapter(ad.id);
+    ASSERT_EQUAL(ad.cat.ver, -1, "a tune should forget the CAT");
+    ASSERT_EQUAL(ad.cat_table.done, -1, "a tune should forget the table");
+
+    del_ca(&op);
+    a[0] = nullptr;
+    return 0;
+}
+
+// A CAT counts once all sections of a current version are in.
+int test_cat_sections() {
+    SCatTable table;
+    SCat sec;
+    uint8_t b[64];
+    int caids[] = {0x0664};
+    int pids0[] = {1541}, pids1[] = {1600};
+
+    int len = build_cat(b, 5, caids, pids0, 1, 0, 0, false);
+    ASSERT_EQUAL(store_cat(sec, b, len), 1, "next CAT section");
+    ASSERT(!add_cat_section(table, sec), "a next CAT was taken as current");
+
+    int completed = 0;
+    for (int round = 0; round < 10; round++)
+        for (int s = 0; s < 2; s++) {
+            len = build_cat(b, 2, caids, s ? pids1 : pids0, 1, s, 1);
+            store_cat(sec, b, len);
+            completed += add_cat_section(table, sec);
+            if (round == 0 && s == 0)
+                ASSERT_EQUAL(completed, 0, "half a CAT counted as complete");
+        }
+    ASSERT_EQUAL(completed, 1, "repeats of a complete CAT counted again");
+    ASSERT_EQUAL(table.done, 2, "the two-section CAT is not complete");
+    ASSERT(table.parts[1] && (*table.parts[1])[0].pid == 1600,
+           "the second section is missing");
+
+    // A new version replaces the old one only once complete
+    len = build_cat(b, 3, caids, pids1, 1, 0, 1);
+    store_cat(sec, b, len);
+    ASSERT(!add_cat_section(table, sec), "half of version 3 completed it");
+    ASSERT_EQUAL(table.done, 2, "the old CAT should stay until then");
+    len = build_cat(b, 3, caids, pids0, 1, 1, 1);
+    store_cat(sec, b, len);
+    ASSERT(add_cat_section(table, sec), "version 3 did not complete");
+    ASSERT_EQUAL(table.done, 3, "version 3 should be current now");
+    return 0;
+}
+
+// The CAT filter exists only while somebody needs it.
+int test_cat_filter_on_demand() {
+    adapter ad = {};
+    ad.enabled = 1;
+    ad.cat_filter = -1;
+    a[0] = &ad;
+
+    update_cat_filter(&ad);
+    ASSERT_EQUAL(ad.cat_filter, -1, "a CAT filter nobody needs");
+
+    cat_filter_users(ad.id, 1);
+    update_cat_filter(&ad);
+    ASSERT(ad.cat_filter >= 0, "DDCI maps pid 1 but there is no CAT filter");
+    SFilter *f = get_filter(ad.cat_filter);
+    ASSERT(f && f->pid == 1, "the CAT filter is not on pid 1");
+    cat_filter_users(ad.id, -1);
+    update_cat_filter(&ad);
+    ASSERT_EQUAL(ad.cat_filter, -1, "the CAT filter outlived its users");
+
+    // No free filter: logged and tried again later, not lost
+    std::vector<int> taken;
+    for (int id; (id = add_filter(ad.id, 4000, nullptr, nullptr, 0)) >= 0;)
+        taken.push_back(id);
+    ASSERT(!taken.empty(), "could not fill the filter pool");
+    cat_filter_users(ad.id, 1);
+    update_cat_filter(&ad);
+    ASSERT_EQUAL(ad.cat_filter, -1, "a filter from a full pool");
+    ASSERT(ad.cat_retry > getTick(), "no retry after a failed CAT filter");
+    del_filter(taken.back());
+    taken.pop_back();
+    update_cat_filter(&ad);
+    ASSERT_EQUAL(ad.cat_filter, -1, "tried again before the retry time");
+    ad.cat_retry = 0;
+    update_cat_filter(&ad);
+    ASSERT(ad.cat_filter >= 0, "the retry did not add the CAT filter");
+
+    for (int id : taken)
+        del_filter(id);
+    // The last user leaves and the adapter closes before another packet
+    int old_id = ad.cat_filter;
+    cat_filter_users(ad.id, -1);
+    ad.sock = -1;
+    close_adapter(ad.id);
+    ASSERT_EQUAL(ad.cat_filter, -1, "the closed adapter kept the CAT filter");
+    ASSERT(!get_filter(old_id), "the CAT filter is still allocated");
+    a[0] = nullptr;
+    return 0;
 }
 
 #define PAT_TSID 40901
@@ -3951,6 +4152,11 @@ int main() {
               "testing assemble_packet with multiple packets");
     TEST_FUNC(test_emulate_add_all_pids(),
               "testing test_emulate_add_all_pids failed")
+    TEST_FUNC(test_parse_cat(), "testing the CAT descriptor parser")
+    TEST_FUNC(test_process_cat_store(),
+              "testing that the CAT filter keeps the CAT for the CAs")
+    TEST_FUNC(test_cat_sections(), "testing the CAT section assembly")
+    TEST_FUNC(test_cat_filter_on_demand(), "testing the on-demand CAT filter")
     TEST_FUNC(test_pat_drop_releases_ca(),
               "testing that PMTs missing from the PAT release their CA slot")
     TEST_FUNC(test_revived_cached_pmt_gets_its_filter(),
