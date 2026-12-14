@@ -545,6 +545,7 @@ Help\n\
 	* 3 - use demuxX device and additionally capture PSI data from demuxX device \n\
 * --demux-offset N: add offset N to the demux/dvr/ca device index relative to frontend index (default: 0)\n\
 	* Useful on Enigma2/FBC boxes to avoid demux collisions with Enigma2 (eg: --demux-offset 7 maps frontend1 to demux8/ca8)\n\
+	* Does not apply to DDCI loopback devices\n\
 * -V --bind address: address for listening (RTSP + SSDP) \n\
 * -U --bind-http address: address for listening (HTTP, defaults to --bind)\n\
 * -J --bind-dev device: device name for binding (all services)\n\
@@ -1101,15 +1102,14 @@ void set_options(int argc, char *argv[]) {
         } break;
 
         case DEMUX_OFFSET_OPT: {
-            char *end = NULL;
-            long o = strtol(optarg, &end, 10);
-            if (end == optarg || *end != '\0' || o < 0 || o >= MAX_ADAPTERS) {
+            int o = parse_demux_offset_opt(optarg);
+            if (o < 0) {
                 LOG("Invalid --demux-offset value '%s', expected 0-%d", optarg,
                     MAX_ADAPTERS - 1);
                 usage();
                 exit(1);
             }
-            opts.demux_offset = static_cast<int>(o);
+            opts.demux_offset = o;
         } break;
 
         case ABSOLUTE_SRC:

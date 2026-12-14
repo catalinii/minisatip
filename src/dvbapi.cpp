@@ -497,7 +497,7 @@ int dvbapi_send_pmt(SKey *k, uint8_t cmd_id, int force) {
         demux = k->id + opts.dvbapi_offset;
         adapter_index = k->id + opts.dvbapi_offset;
     } else if (ad) {
-        demux = ad->fn;
+        demux = ad->fn + opts.demux_offset;
         adapter_index = ad->pa;
     }
 

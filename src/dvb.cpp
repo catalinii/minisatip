@@ -2403,7 +2403,8 @@ void find_dvb_adapter() {
             cnt = 0;
             int dmx_idx = j + opts.demux_offset;
             sprintf(buf, DEV_FRONTEND, i, j);
-            if (!access(buf, R_OK))
+            int has_fe = !access(buf, R_OK);
+            if (has_fe)
                 cnt++;
 
             sprintf(buf, DEV_DEMUX, i, dmx_idx);
@@ -2465,6 +2466,10 @@ void find_dvb_adapter() {
                 a_count = na; // update adapter counter
                 if (na == MAX_ADAPTERS)
                     return;
+            } else if (has_fe && opts.demux_offset > 0) {
+                LOG("adapter %d frontend %d skipped: shifted demux%d/dvr%d "
+                    "not accessible (--demux-offset %d)",
+                    i, j, dmx_idx, dmx_idx, opts.demux_offset);
             }
         }
     for (; na < MAX_ADAPTERS; na++)

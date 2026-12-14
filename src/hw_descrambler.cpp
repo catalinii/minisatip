@@ -24,6 +24,13 @@
 #include <unordered_map>
 #include <unordered_set>
 
+std::string get_ca_device_path(const adapter *ad) {
+    if (!ad)
+        return "";
+    return "/dev/dvb/adapter" + std::to_string(ad->pa) + "/ca" +
+           std::to_string(ad->fn + opts.demux_offset);
+}
+
 namespace {
 constexpr int DEFAULT_MAX_DESCRAMBLERS = 16;
 constexpr int MAX_SLOTS = 64;
@@ -40,13 +47,6 @@ struct HwKey {
 
     explicit HwKey(int algorithm) : algo(algorithm) {}
 };
-
-std::string get_ca_device_path(const adapter *ad) {
-    if (!ad)
-        return "";
-    return "/dev/dvb/adapter" + std::to_string(ad->pa) + "/ca" +
-           std::to_string(ad->fn + opts.demux_offset);
-}
 
 int get_max_descramblers(int ca_fd) {
     struct ca_descr_info info{};

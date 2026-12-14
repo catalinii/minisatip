@@ -367,6 +367,27 @@ static int test_hw_ca_hooks_succeed() {
     return 0;
 }
 
+static int test_get_ca_device_path_with_demux_offset() {
+    int saved_offset = opts.demux_offset;
+    adapter *ad = setup_mock_adapter(1, 0, 1);
+    ASSERT(ad != nullptr, "setup_mock_adapter failed");
+
+    opts.demux_offset = 0;
+    ASSERT(get_ca_device_path(ad) == "/dev/dvb/adapter0/ca1",
+           "offset 0 should map frontend1 to ca1");
+
+    opts.demux_offset = 7;
+    ASSERT(get_ca_device_path(ad) == "/dev/dvb/adapter0/ca8",
+           "offset 7 should map frontend1 to ca8");
+
+    ASSERT(get_ca_device_path(nullptr).empty(),
+           "nullptr adapter should return empty path");
+
+    opts.demux_offset = saved_offset;
+    cleanup_mock_adapter(1);
+    return 0;
+}
+
 int main() {
     opts.log = 1;
     opts.debug = 255;
@@ -394,6 +415,8 @@ int main() {
               "testing hw CA add/init hooks succeed");
     TEST_FUNC(test_hw_ca_update_retarget(),
               "testing hw CA re-send retargets bound pids");
+    TEST_FUNC(test_get_ca_device_path_with_demux_offset(),
+              "testing CA device path mapping with demux_offset");
 
     pmts.destroy_all();
     return 0;

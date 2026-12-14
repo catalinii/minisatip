@@ -89,6 +89,7 @@ typedef struct struct_opts {
 
 void parse_dvbapi_opt(const char *arg, struct_opts_t *optz);
 int parse_sdt_charset_opt(const char *arg);
+int parse_demux_offset_opt(const char *arg);
 
 extern struct_opts_t opts;
 

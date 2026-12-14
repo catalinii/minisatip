@@ -109,10 +109,26 @@ int test_parse_sdt_charset_opt() {
     return 0;
 }
 
+int test_parse_demux_offset_opt() {
+    ASSERT(parse_demux_offset_opt("0") == 0, "0 should be valid");
+    ASSERT(parse_demux_offset_opt("7") == 7, "7 should be valid");
+    ASSERT(parse_demux_offset_opt("99") == 99, "MAX_ADAPTERS-1 should be valid");
+    ASSERT(parse_demux_offset_opt("100") == -1, "MAX_ADAPTERS should be invalid");
+    ASSERT(parse_demux_offset_opt("-1") == -1, "negative should be invalid");
+    ASSERT(parse_demux_offset_opt("") == -1, "empty should be invalid");
+    ASSERT(parse_demux_offset_opt(nullptr) == -1, "nullptr should be invalid");
+    ASSERT(parse_demux_offset_opt("abc") == -1, "non-numeric should be invalid");
+    ASSERT(parse_demux_offset_opt("7x") == -1, "trailing chars should be invalid");
+    ASSERT(parse_demux_offset_opt("99999999999999999999") == -1,
+           "overflow should be invalid");
+    return 0;
+}
+
 int main() {
     opts.log = 255;
     strcpy(thread_info[thread_index].thread_name, "test_opts");
     TEST_FUNC(test_parse_dvbapi_opt(), "parse_dvbapi_offset() failed");
     TEST_FUNC(test_parse_sdt_charset_opt(), "parse_sdt_charset_opt() failed");
+    TEST_FUNC(test_parse_demux_offset_opt(), "parse_demux_offset_opt() failed");
     return 0;
 }
