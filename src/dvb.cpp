@@ -918,6 +918,7 @@ int dvb_open_device(adapter *ad) {
     // Fresh demux fd carries no PES filter: drop any counter left over from
     // a previous session, so the first demux pid uses DMX_SET_PES_FILTER.
     ad->active_demux_pids = 0;
+    ad->demux_pes_pid = -1;
     LOG("opened DVB adapter %d fe:%d dvr:%d", ad->id, ad->fe, ad->dvr);
     if (ioctl(ad->dvr, DMX_SET_BUFFER_SIZE, opts.dvr_buffer) < 0)
         LOG("couldn't set DVR buffer size error %d: %s", errno, strerror(errno))
@@ -1648,6 +1649,7 @@ int dvb_demux_set_pid(adapter *ad, int i_pid) {
             ad->active_demux_pids--;
             return -1;
         }
+        ad->demux_pes_pid = p;
         LOG("AD %d [dvr %d %d], setting filter on PID %d for fd %d, active "
             "pids %d",
             ad->id, ad->pa, ad->fn, i_pid, fd, ad->active_pids);
@@ -1666,6 +1668,7 @@ int dvb_demux_set_pid(adapter *ad, int i_pid) {
                 "filter on PID %d for fd %d",
                 ad->id, ad->pa, ad->fn, i_pid, fd);
             ad->active_demux_pids = 1;
+            ad->demux_pes_pid = p;
             return fd;
         }
         ad->active_demux_pids--;
@@ -1693,13 +1696,46 @@ int dvb_demux_del_filters(adapter *ad, int fd, int pid) {
         rv = -1;
     }
 
+    if (pid == ad->demux_pes_pid)
+        ad->demux_pes_pid = -1;
+
     if (!--ad->active_demux_pids) {
         // Best effort: the pid is already removed, so a stop error must not
         // fail the removal; the next pid re-arms the demux.
         if (ioctl(fd, DMX_STOP, NULL) < 0)
             LOG("DMX_STOP failed on PID %d FD %d: error %d %s", pid, fd, errno,
                 strerror(errno));
+        ad->demux_pes_pid = -1;
         LOG("stopped filters on fd %d", fd);
+    } else if (ad->demux_pes_pid < 0) {
+        // Broadcom drivers stall the recpump when the primary PES PID is
+        // removed; re-arm once all pending deletes on fd complete.
+        bool more_deletes = false;
+        std::vector<uint16_t> remaining;
+        for (int i = 0; i < MAX_PIDS; i++) {
+            const SPid &sp = ad->pids[i];
+            if (sp.fd != fd || sp.pid == pid)
+                continue;
+            if (sp.flags == PID_STATE_DELETED)
+                more_deletes = true;
+            else if (sp.flags == PID_STATE_ACTIVE && sp.pid >= 0 &&
+                     sp.pid < 8192)
+                remaining.push_back(static_cast<uint16_t>(sp.pid));
+        }
+        if (!more_deletes && !remaining.empty()) {
+            ioctl(fd, DMX_STOP, NULL);
+            if (!dvb_demux_set_pes_filter(ad, fd, remaining[0])) {
+                ad->demux_pes_pid = remaining[0];
+                for (std::size_t i = 1; i < remaining.size(); ++i) {
+                    if (ioctl(fd, DMX_ADD_PID, &remaining[i]) < 0)
+                        LOG0("failed to re-add pid %u to fd %d: errno %d, %s",
+                             remaining[i], fd, errno, strerror(errno));
+                }
+                LOG("AD %d [demux %d %d], re-armed PES filter on PID %u "
+                    "(%zu active pids)",
+                    ad->id, ad->pa, ad->fn, remaining[0], remaining.size());
+            }
+        }
     }
 
     LOG("clearing demux filter on PID %d FD %d, active_pids %d [%jd ms]", pid,
