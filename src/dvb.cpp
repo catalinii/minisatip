@@ -1823,7 +1823,7 @@ int dvb_is_psi(adapter *ad, int pid) {
     if (pid < 32)
         return 1;
 #ifndef DISABLE_PMT
-    if (get_pid_filter(ad->id, pid) >= 0)
+    if (get_pid_filter(ad->id, pid) >= 0 || pmt_is_ecm_pid(ad->id, pid))
         return 1;
 #endif
     return 0;
