@@ -2144,6 +2144,7 @@ static int ddci_open_enigma(adapter *ad, ddci_device_t *d) {
     ad->sys[0] = (fe_delivery_system_t)0;
     ad->adapter_timeout = 0;
     ad->active_demux_pids = 0;
+    ad->demux_pes_pid = -1;
     memset(d->pmt, -1, sizeof(d->pmt));
     d->max_channels = MAX_CHANNELS_ON_CI;
     d->channels = 0;

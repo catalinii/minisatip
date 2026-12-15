@@ -1696,7 +1696,7 @@ int dvb_demux_del_filters(adapter *ad, int fd, int pid) {
         rv = -1;
     }
 
-    if (pid == ad->demux_pes_pid)
+    if (rv == 0 && pid == ad->demux_pes_pid)
         ad->demux_pes_pid = -1;
 
     if (!--ad->active_demux_pids) {
@@ -1707,7 +1707,7 @@ int dvb_demux_del_filters(adapter *ad, int fd, int pid) {
                 strerror(errno));
         ad->demux_pes_pid = -1;
         LOG("stopped filters on fd %d", fd);
-    } else if (ad->demux_pes_pid < 0) {
+    } else if (rv == 0 && ad->demux_pes_pid < 0) {
         // Broadcom drivers stall the recpump when the primary PES PID is
         // removed; re-arm once all pending deletes on fd complete.
         bool more_deletes = false;

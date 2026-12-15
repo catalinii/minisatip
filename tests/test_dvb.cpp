@@ -398,6 +398,7 @@ static struct {
     int remove_count;
     int stop_count;
     int last_fd;
+    bool fail_remove;
 } demux_seq_cap;
 
 static int mock_ioctl_demux_seq(int fd, unsigned long req, ...) {
@@ -420,6 +421,10 @@ static int mock_ioctl_demux_seq(int fd, unsigned long req, ...) {
     case DMX_REMOVE_PID:
         demux_seq_cap.remove_count++;
         demux_seq_cap.last_fd = fd;
+        if (demux_seq_cap.fail_remove) {
+            errno = EINVAL;
+            return -1;
+        }
         return 0;
     case DMX_STOP:
         demux_seq_cap.stop_count++;
@@ -461,6 +466,76 @@ int test_dvb_demux_shared_fd_pid_sequence() {
     ASSERT(demux_seq_cap.remove_count == 2, "last del removes its pid");
     ASSERT(demux_seq_cap.stop_count == 1, "last del stops the demux");
     ASSERT(ad.active_demux_pids == 0, "sequence drains the counter");
+    _ioctl = ioctl;
+    close(fd);
+    return 0;
+}
+
+// Removing the primary PES PID while others stay active must STOP and re-arm.
+int test_dvb_demux_rearm_on_primary_removal() {
+    adapter ad = {};
+    ad.id = 13;
+    ad.pa = 0;
+    ad.fn = 12;
+    int fd = open("/dev/null", O_RDWR);
+    ASSERT(fd >= 0, "need a stand-in demux fd");
+    ad.dvr = fd;
+    demux_seq_cap = {};
+    _ioctl = mock_ioctl_demux_seq;
+
+    auto set_slot = [&](int idx, int pid, char flags) {
+        ad.pids[idx] = {};
+        ad.pids[idx].pid = pid;
+        ad.pids[idx].flags = flags;
+        ad.pids[idx].fd = fd;
+    };
+
+    ASSERT(dvb_demux_set_pid(&ad, 0) == fd, "first pid arms primary PES");
+    ASSERT(dvb_demux_set_pid(&ad, 2211) == fd, "second pid uses ADD_PID");
+    ASSERT(dvb_demux_set_pid(&ad, 2212) == fd, "third pid uses ADD_PID");
+    set_slot(0, 0, PID_STATE_ACTIVE);
+    set_slot(1, 2211, PID_STATE_ACTIVE);
+    set_slot(2, 2212, PID_STATE_ACTIVE);
+
+    ASSERT(dvb_demux_del_filters(&ad, fd, 0) == 0, "primary del reports ok");
+    ASSERT(demux_seq_cap.stop_count == 1, "primary removal stops demux");
+    ASSERT(demux_seq_cap.set_pes_count == 2, "primary removal re-arms PES");
+    ASSERT(demux_seq_cap.last_pes.pid == 2211, "re-arm promotes first active");
+    ASSERT(demux_seq_cap.add_pid_count == 3 &&
+               demux_seq_cap.last_add_pid == 2212,
+           "re-arm re-adds remaining active pids");
+    ASSERT(ad.demux_pes_pid == 2211, "demux_pes_pid tracks new primary");
+
+    // Defer re-arm until the last pending delete on fd completes.
+    ad.pids[0] = {};
+    ASSERT(dvb_demux_set_pid(&ad, 2213) == fd, "overlapping pid uses ADD_PID");
+    ad.pids[1].flags = PID_STATE_DELETED;
+    ad.pids[2].flags = PID_STATE_DELETED;
+    set_slot(3, 2213, PID_STATE_ACTIVE);
+
+    ASSERT(dvb_demux_del_filters(&ad, fd, 2211) == 0, "first batch del ok");
+    ASSERT(demux_seq_cap.stop_count == 1 && demux_seq_cap.set_pes_count == 2,
+           "re-arm waits while another delete is pending on fd");
+    ad.pids[1] = {};
+
+    ASSERT(dvb_demux_del_filters(&ad, fd, 2212) == 0, "last batch del ok");
+    ASSERT(demux_seq_cap.stop_count == 2 && demux_seq_cap.set_pes_count == 3,
+           "last pending delete triggers single STOP + SET_PES re-arm");
+    ASSERT(demux_seq_cap.last_pes.pid == 2213 && ad.demux_pes_pid == 2213,
+           "deferred re-arm promotes surviving active pid");
+    ad.pids[2] = {};
+
+    // Failed DMX_REMOVE_PID must keep demux_pes_pid and skip re-arm.
+    ASSERT(dvb_demux_set_pid(&ad, 2214) == fd, "add extra active pid");
+    set_slot(4, 2214, PID_STATE_ACTIVE);
+    demux_seq_cap.fail_remove = true;
+    ASSERT(dvb_demux_del_filters(&ad, fd, 2213) == -1,
+           "failed DMX_REMOVE_PID propagates error");
+    ASSERT(demux_seq_cap.stop_count == 2 && demux_seq_cap.set_pes_count == 3,
+           "failed primary removal must not re-arm");
+    ASSERT(ad.demux_pes_pid == 2213,
+           "failed primary removal must keep demux_pes_pid");
+
     _ioctl = ioctl;
     close(fd);
     return 0;
@@ -693,6 +768,8 @@ int main() {
               "test DVB signal v5 preference with v3 fallback");
     TEST_FUNC(test_dvb_demux_shared_fd_pid_sequence(),
               "test shared demux fd pid sequence");
+    TEST_FUNC(test_dvb_demux_rearm_on_primary_removal(),
+              "test shared demux fd re-arm on primary pid removal");
     TEST_FUNC(test_dvb_signal_multiplier_saturates(),
               "test DVB signal multiplier saturates");
     return 0;
