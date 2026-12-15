@@ -1040,11 +1040,8 @@ int update_pids(int aid) {
         }
 
 #ifndef DISABLE_PMT
-    // When a client subscribes to a PMT/ECM PID before the PAT arrives, the
-    // PID is initially added to the PES/TS demux buffer (sock == -1). Once
-    // process_pat() registers an internal PSI filter on it, migrate it to a
-    // dedicated PSI section filter so it is not stalled by the hardware DMA
-    // buffer when no high-bitrate elementary stream is active.
+    // Migrate active PES/TS PIDs to a PSI section filter once an internal
+    // filter is registered, avoiding DMA stalls without high-bitrate ES.
     if (ad->type == ADAPTER_DVB &&
         opts.use_demux_device >= USE_PES_FILTERS_AND_DVR && ad->del_filters &&
         ad->set_pid) {
@@ -1066,6 +1063,7 @@ int update_pids(int aid) {
                     LOG0("failed to set PSI filter for pid %d on adapter %d",
                          p->pid, ad->id);
                     p->fd = 0;
+                    p->flags = PID_STATE_NEW;
                     if (ad->active_pids > 0)
                         ad->active_pids--;
                     rv = 1;
