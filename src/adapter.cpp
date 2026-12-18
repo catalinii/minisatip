@@ -2341,14 +2341,14 @@ int get_adapter_ccerrs2(int aid) {
 }
 
 int get_adapter_decerrs(int aid) {
-    int i, dec = 0;
     adapter *ad = get_adapter_nw(aid);
     if (!ad)
         return 0;
 
-    for (i = 0; i < 2; i++)
-        if (ad->pids[i].flags == PID_STATE_ACTIVE)
-            dec += ad->pids[i].dec_err;
+    int dec = 0;
+    for (const auto &p : ad->pids)
+        if (p.flags == PID_STATE_ACTIVE)
+            dec += p.dec_err;
     return dec;
 }
 

@@ -1903,8 +1903,9 @@ static int generate_SAK_SEK(uint8_t *sak, uint8_t *sek,
     int i;
 
     /* key derivation of sak & sek using one-shot ECB */
-    for (i = 0; i < 2; i++)
-        aes_ecb_encrypt_block(&ks_host[16 * i], &dec[16 * i], key_data);
+    // One block per 16-byte half of the hash: SEK, then SAK.
+    for (int offset = 0; offset < static_cast<int>(sizeof(dec)); offset += 16)
+        aes_ecb_encrypt_block(&ks_host[offset], &dec[offset], key_data);
 
     for (i = 0; i < 16; i++)
         sek[i] = ks_host[i] ^ dec[i];

@@ -39,6 +39,7 @@
 char *get_adapter_name(int aid, char *dest, int max_size);
 int get_adapter_ccerrs(int aid);
 int get_adapter_ccerrs2(int aid);
+int get_adapter_decerrs(int aid);
 
 int test_get_lnb_hiband_universal() {
     transponder tp;
@@ -709,6 +710,44 @@ int test_get_adapter_ccerrs2() {
     return 0;
 }
 
+// DEC-ERRORS sums undecrypted packets over all ACTIVE pids, the
+// same way ad_ccerr/ad_ccerr2 do since #1580.
+int test_get_adapter_decerrs() {
+    adapter ad = {};
+    adapter *saved_a = a[0];
+    a[0] = &ad;
+    ad.id = 0;
+    ad.enabled = 1;
+    ad.pids[0].flags = PID_STATE_ACTIVE;
+    ad.pids[0].dec_err = 5;
+    ad.pids[0].cc_err = 200; // continuity errors must not leak in
+    ad.pids[1].flags = PID_STATE_ACTIVE;
+    ad.pids[1].dec_err = 6;
+    ad.pids[2].flags = PID_STATE_ACTIVE;
+    ad.pids[2].dec_err = 70; // past the old summed pair
+    ad.pids[MAX_PIDS - 1].flags = PID_STATE_ACTIVE;
+    ad.pids[MAX_PIDS - 1].dec_err = 9; // the last slot counts too
+    ad.pids[3].flags = PID_STATE_INACTIVE;
+    ad.pids[3].dec_err = 80; // inactive pids are skipped
+    ASSERT_EQUAL(get_adapter_decerrs(0), 90,
+                 "decerrs sums dec_err of all ACTIVE pids");
+
+    // The web interface reads ad_decerr from the adapter symbols.
+    _symbols *dec = nullptr;
+    for (_symbols *s = adapters_sym; s->name; s++)
+        if (std::string_view(s->name) == "ad_decerr")
+            dec = s;
+    ASSERT(dec != nullptr, "ad_decerr is registered for the web interface");
+    ASSERT(dec->type == VAR_FUNCTION_INT, "ad_decerr is an int function var");
+    get_data_int fun = reinterpret_cast<get_data_int>(dec->addr);
+    ASSERT_EQUAL(fun(0), 90, "ad_decerr reads get_adapter_decerrs");
+
+    a[0] = nullptr;
+    ASSERT_EQUAL(get_adapter_decerrs(0), 0, "no adapter, no decerrs");
+    a[0] = saved_a;
+    return 0;
+}
+
 int main() {
     opts.log = 1;
     opts.debug = 255;
@@ -755,6 +794,8 @@ int main() {
               "test post-processing cc errors are exported as ad_ccerr2");
     TEST_FUNC(test_get_adapter_ccerrs(),
               "test pre-processing cc errors are exported as ad_ccerr");
+    TEST_FUNC(test_get_adapter_decerrs(),
+              "test decrypt errors are exported as ad_decerr");
 
     return 0;
 }
