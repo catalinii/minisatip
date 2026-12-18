@@ -28,7 +28,7 @@ std::string get_ca_device_path(const adapter *ad) {
     if (!ad)
         return "";
     return "/dev/dvb/adapter" + std::to_string(ad->pa) + "/ca" +
-           std::to_string(ad->fn + opts.demux_offset);
+           std::to_string(ad->demux_index());
 }
 
 namespace {
@@ -314,8 +314,8 @@ void hw_set_cw(SCW *cw, SPMT *pmt) {
 
     LOG("hw_descrambler: hw_set_cw called for PMT %d, adapter %d "
         "(pa %d, ca %d), slot %d/%d, algo %d, parity %d",
-        pmt->id, pmt->adapter, ad->pa, ad->fn + opts.demux_offset,
-        k->slot_index, k->num_descramblers, cw->algo, cw->parity);
+        pmt->id, pmt->adapter, ad->pa, ad->demux_index(), k->slot_index,
+        k->num_descramblers, cw->algo, cw->parity);
 
     // 1. Configure Hardware Descrambler Algorithm Mode using pmt.h CA_ALGO_*
     // values

@@ -112,6 +112,7 @@ int test_parse_sdt_charset_opt() {
 int test_parse_demux_offset_opt() {
     ASSERT(parse_demux_offset_opt("0") == 0, "0 should be valid");
     ASSERT(parse_demux_offset_opt("7") == 7, "7 should be valid");
+    // 99 == MAX_ADAPTERS - 1 (src/adapter.h)
     ASSERT(parse_demux_offset_opt("99") == 99, "MAX_ADAPTERS-1 should be valid");
     ASSERT(parse_demux_offset_opt("100") == -1, "MAX_ADAPTERS should be invalid");
     ASSERT(parse_demux_offset_opt("-1") == -1, "negative should be invalid");

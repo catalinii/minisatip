@@ -709,6 +709,25 @@ int test_get_adapter_ccerrs2() {
     return 0;
 }
 
+int test_demux_index() {
+    int saved_offset = opts.demux_offset;
+    adapter ad = {};
+    ad.fn = 1;
+
+    opts.demux_offset = 0;
+    ASSERT_EQUAL(demux_index_for_frontend(1), 1,
+                 "offset 0 maps frontend 1 to demux 1");
+    ASSERT_EQUAL(ad.demux_index(), 1, "offset 0 maps ad->fn 1 to demux 1");
+
+    opts.demux_offset = 7;
+    ASSERT_EQUAL(demux_index_for_frontend(5), 12,
+                 "offset 7 maps frontend 5 to demux 12");
+    ASSERT_EQUAL(ad.demux_index(), 8, "offset 7 maps ad->fn 1 to demux 8");
+
+    opts.demux_offset = saved_offset;
+    return 0;
+}
+
 int main() {
     opts.log = 1;
     opts.debug = 255;
@@ -755,6 +774,8 @@ int main() {
               "test post-processing cc errors are exported as ad_ccerr2");
     TEST_FUNC(test_get_adapter_ccerrs(),
               "test pre-processing cc errors are exported as ad_ccerr");
+    TEST_FUNC(test_demux_index(),
+              "test demux_index_for_frontend and adapter::demux_index");
 
     return 0;
 }

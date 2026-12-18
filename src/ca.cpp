@@ -4357,8 +4357,7 @@ int dvbca_init_dev(adapter *ad) {
 
     if (ad->type != ADAPTER_DVB && ad->type != ADAPTER_CI)
         return TABLES_RESULT_ERROR_NORETRY;
-    sprintf(ca_dev_path, "/dev/dvb/adapter%d/ca%d", ad->pa,
-            ad->fn + opts.demux_offset);
+    sprintf(ca_dev_path, "/dev/dvb/adapter%d/ca%d", ad->pa, ad->demux_index());
     int ci_slot = ad->id;
     ca_mode mode = ca_mode_for_adapter(ad);
     if (ca_mode_is_enigma(mode)) {

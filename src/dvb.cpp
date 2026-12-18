@@ -861,7 +861,7 @@ void dvb_set_demux_source(adapter *ad) {
 #ifdef DMX_SET_SOURCE
     if (ad->dmx_source >= 0) {
         char buf[255];
-        int demux = ad->fn + opts.demux_offset;
+        int demux = ad->demux_index();
         sprintf(buf, DEV_DEMUX, ad->pa, demux);
         int dmx = open(buf, O_RDWR | O_NONBLOCK);
         if (dmx <= 0)
@@ -890,7 +890,7 @@ int dvb_demux_shared_pid_count(adapter *ad) {
 
 int dvb_open_device(adapter *ad) {
     char buf[100];
-    int demux = ad->fn + opts.demux_offset;
+    int demux = ad->demux_index();
     int use_demux = opts.use_demux_device == USE_DEMUX ||
                     opts.use_demux_device == USE_PES_FILTERS_AND_DEMUX;
     LOG("trying to open [%d] adapter %d, frontend %d, demux %d", ad->id, ad->pa,
@@ -1551,7 +1551,7 @@ int dvb_set_pid(adapter *ad, int i_pid) {
     int64_t ctime = getTick();
 
     hw = ad->pa;
-    demux = ad->fn + opts.demux_offset;
+    demux = ad->demux_index();
     if (i_pid > 8192)
         LOG_AND_RETURN(-1, "pid %d > 8192 for " DEV_DEMUX, i_pid, hw, demux);
 
@@ -1774,7 +1774,7 @@ int dvb_set_psi_filter(adapter *ad, int i_pid) {
     int64_t ctime = getTick();
 
     hw = ad->pa;
-    demux = ad->fn + opts.demux_offset;
+    demux = ad->demux_index();
     if (i_pid > 8192)
         LOG_AND_RETURN(-1, "pid %d > 8192 for " DEV_DEMUX, i_pid, hw, demux);
 
@@ -2401,7 +2401,7 @@ void find_dvb_adapter() {
     for (i = 0; i < MAX_ADAPTERS; i++)
         for (j = 0; j < MAX_ADAPTERS; j++) {
             cnt = 0;
-            int dmx_idx = j + opts.demux_offset;
+            int dmx_idx = demux_index_for_frontend(j);
             sprintf(buf, DEV_FRONTEND, i, j);
             int has_fe = !access(buf, R_OK);
             if (has_fe)
