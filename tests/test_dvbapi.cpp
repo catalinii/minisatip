@@ -15,6 +15,8 @@
  * along with this program; if not, see <https://www.gnu.org/licenses/>.
  */
 #include "adapter.h"
+#include "api/symbols.h"
+#include "api/variables.h"
 #include "dvbapi.h"
 #include "minisatip.h"
 #include "pmt.h"
@@ -24,11 +26,14 @@
 #include "utils/testing.h"
 #include "utils/ticks.h"
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <poll.h>
 #include <ranges>
 #include <stdint.h>
 #include <string.h>
+#include <string_view>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -43,6 +48,7 @@ char *get_key_ecmpids(int key, char *dest, int max_size);
 int dvbapi_add_pmt(adapter *ad, SPMT *pmt, int update);
 void dvbapi_close_socket();
 int pmt_del(int id);
+int dvbapi_reply(sockets *s);
 
 static int count_enabled_keys() {
     int n = 0;
@@ -181,16 +187,16 @@ int test_channel_falls_back_to_sid() {
     k = keys[static_cast<size_t>(id)];
     k->pmt_id = 0;
 
-    // No SDT seen: the name is empty so the channel shows the SID
+    // No SDT seen: the name is empty, the SID still identifies it
     get_channel_for_key(id, dest, sizeof(dest));
-    ASSERT(strcmp(dest, "SID 1234") == 0,
-           "channel must fall back to the SID without SDT");
+    ASSERT(std::string_view(dest) == "unknown (SID 1234)",
+           "channel must show unknown with the SID without SDT");
 
-    // SDT seen: the real name wins over the fallback
+    // SDT seen: the name wins, and the SID rides along (#1610)
     strcpy(pmt->name, "Test Channel");
     get_channel_for_key(id, dest, sizeof(dest));
-    ASSERT(strcmp(dest, "Test Channel") == 0,
-           "channel must show the SDT name when present");
+    ASSERT(std::string_view(dest) == "Test Channel (SID 1234)",
+           "channel must show the SDT name and the SID");
 
     keys_del(id);
     pmts.destroy_all();
@@ -455,6 +461,77 @@ int test_key_ecmpids_lists_live_pids() {
     return 0;
 }
 
+// One int state field by name, or -1 when Cryptinfo can't read it.
+static int key_state(std::string_view name, int id) {
+    for (_symbols *s = dvbapi_sym; s->name; s++)
+        if (std::string_view(s->name) == name && s->type == VAR_FUNCTION_INT)
+            return reinterpret_cast<get_data_int>(s->addr)(id);
+    return -1;
+}
+
+// Cryptinfo takes CAID/ECM pid from ECM_INFO; reused slots start clean.
+int test_cryptinfo_state_from_ecm_info() {
+    int pmt_id = pmt_add(0, 853, 48);
+    ASSERT(pmt_id >= 0, "could not create the PMT");
+    int id = keys_add(0, pmt_id);
+    ASSERT(id >= 0, "no key for the PMT");
+
+    ASSERT_EQUAL(key_state("key_caid", id), 0, "no ECM_INFO, no CAID yet");
+    ASSERT_EQUAL(key_state("key_caid", -1), 0, "no key, no CAID");
+
+    // ECM_INFO: op, key, sid, caid, pid, provid, ecmtime, 4 strings, hops.
+    std::array<unsigned char, 128> b{};
+    auto pos = b.begin();
+    auto put16 = [&](int v) {
+        *pos++ = static_cast<unsigned char>(v >> 8);
+        *pos++ = static_cast<unsigned char>(v);
+    };
+    auto put32 = [&](int v) {
+        put16(v >> 16);
+        put16(v);
+    };
+    auto putstr = [&](std::string_view s) {
+        *pos++ = static_cast<unsigned char>(s.size());
+        pos = std::ranges::copy(s, pos).out;
+    };
+    put32(static_cast<int>(DVBAPI_ECM_INFO));
+    *pos++ = static_cast<unsigned char>(id + opts.dvbapi_offset);
+    put16(853);    // sid
+    put16(0x0500); // caid
+    put16(1111);   // ECM pid
+    put32(0x030B00);
+    put32(120); // ecmtime
+    putstr("viaccess");
+    putstr("reader1");
+    putstr("127.0.0.1");
+    putstr("cs378x");
+    *pos++ = 1; // hops
+
+    sockets s{};
+    s.buf = b.data();
+    s.rlen = static_cast<int>(pos - b.begin());
+    s.sock = 0;
+    dvbapi_reply(&s);
+
+    ASSERT_EQUAL(key_state("key_caid", id), 0x0500, "CAID comes from OSCam");
+    ASSERT_EQUAL(key_state("key_info_pid", id), 1111,
+                 "the ECM pid rides with the CAID");
+    ASSERT_EQUAL(key_state("key_ecmtime", id), 120, "ECMTIME still parses");
+
+    // The slot goes back and comes out again for another channel.
+    keys_del(id);
+    int again = keys_add(0, pmt_id);
+    ASSERT(again >= 0, "no key on reuse");
+    SKey *fresh = keys[static_cast<size_t>(again)];
+    ASSERT_EQUAL(key_state("key_caid", again), 0, "stale CAID must not show");
+    ASSERT(fresh->cardsystem[0] == 0 && fresh->reader[0] == 0,
+           "stale reader info must not show");
+
+    keys_del(again);
+    pmts.destroy_all();
+    return 0;
+}
+
 int main() {
     opts.log = 255;
     opts.debug = 255;
@@ -473,6 +550,8 @@ int main() {
               "testing the watchdog restarts a stalled PMT for OSCam");
     TEST_FUNC(test_key_ecmpids_lists_live_pids(),
               "testing the status API lists a key's live ECM pids");
+    TEST_FUNC(test_cryptinfo_state_from_ecm_info(),
+              "testing Cryptinfo CAID from ECM_INFO");
     fflush(stdout);
     free_all_adapters();
     pmts.destroy_all();

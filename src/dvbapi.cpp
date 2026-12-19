@@ -37,6 +37,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <format>
 #include <math.h>
 #include <net/if.h>
 #include <netdb.h>
@@ -836,6 +837,12 @@ int keys_add(int aid, int pmt_id) {
     k->capmt_hash_valid = 0;
     k->created = getTick();
     k->stall_start = 0;
+    // Slots are reused: the last channel's ECM info must not show through.
+    k->caid = k->info_pid = 0;
+    k->prid = 0;
+    k->ecmtime = 0;
+    k->hops = 0;
+    k->cardsystem[0] = k->reader[0] = k->from[0] = k->protocol[0] = 0;
     memset(k->cw[0], 0, 16);
     memset(k->cw[1], 0, 16);
     memset(k->filter_id, -1, sizeof(k->filter_id));
@@ -1083,7 +1090,7 @@ void unregister_dvbapi() {
 
 char *get_channel_for_key(int key, char *dest, int max_size) {
     int pmt_id = -1;
-    char name[50];
+    std::string name;
     int sid = 0;
     dest[0] = 0;
     dest[max_size - 1] = 0;
@@ -1102,15 +1109,15 @@ char *get_channel_for_key(int key, char *dest, int max_size) {
         std::lock_guard<SMutex> plock(pmt->mutex);
         if (!pmt->enabled)
             return dest;
-        memcpy(name, pmt->name, sizeof(name));
+        name = pmt->name;
         sid = pmt->sid;
     }
-    // Without SDT (pid 17 not requested) the name stays empty, so
-    // fall back to the SID instead of showing a blank channel (#643)
-    if (name[0])
-        _strncpy(dest, name, max_size - 1);
-    else
-        snprintf(dest, static_cast<size_t>(max_size), "SID %d", sid);
+    // SID always (#1610); no SDT name reads unknown (#643).
+    if (name.empty())
+        name = "unknown";
+    auto result =
+        std::format_to_n(dest, max_size - 1, "{} (SID {})", name, sid);
+    *result.out = 0;
 
     return dest;
 }
@@ -1165,6 +1172,23 @@ char *get_key_ecmpids(int i, char *dest, int max_size) {
     return dest;
 }
 
+// OSCam's ECM_INFO CAID/ECM pid; zero until the first message.
+static int get_key_caid(int i) {
+    SKey *k = get_key(i);
+    if (!k)
+        return 0;
+    std::lock_guard<SMutex> klock(k->mutex);
+    return k->enabled ? k->caid : 0;
+}
+
+static int get_key_info_pid(int i) {
+    SKey *k = get_key(i);
+    if (!k)
+        return 0;
+    std::lock_guard<SMutex> klock(k->mutex);
+    return k->enabled ? k->info_pid : 0;
+}
+
 static int get_key_adapter(int i) {
     SKey *k = get_key_nw(i);
     return k ? k->adapter : 0;
@@ -1209,6 +1233,10 @@ _symbols dvbapi_sym[] = {
     {"key_pmt", VAR_FUNCTION_INT, (void *)&get_key_pmt, 0, MAX_KEYS, 0},
     {"key_ecmpids", VAR_FUNCTION_STRING, (void *)&get_key_ecmpids, 0, MAX_KEYS,
      0},
+    {"key_caid", VAR_FUNCTION_INT, reinterpret_cast<void *>(&get_key_caid), 0,
+     MAX_KEYS, 0},
+    {"key_info_pid", VAR_FUNCTION_INT,
+     reinterpret_cast<void *>(&get_key_info_pid), 0, MAX_KEYS, 0},
     {"key_adapter", VAR_FUNCTION_INT, (void *)&get_key_adapter, 0, MAX_KEYS, 0},
     {"key_cardsystem", VAR_FUNCTION_STRING, (void *)&get_key_cardsystem, 0,
      MAX_KEYS, 0},
