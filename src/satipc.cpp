@@ -1766,11 +1766,6 @@ void satipc_get_pids(adapter *ad, satipc *sip, char *url, int size,
     if ((!strcmp(tmp_url, "all") || !strcmp(tmp_url, "none"))) {
         send_pids = 1;
     }
-    if (!strcmp(tmp_url, "all") && sip->no_pids_all) {
-        int tmp_len = 0;
-        strcatf(tmp_url, tmp_len,
-                "0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20");
-    }
 
     if (send_pids) {
         strlcatf(url, size, len, "pids=");
@@ -2023,7 +2018,7 @@ void satipc_free(adapter *) {}
 
 int add_satip_server(char *host, int port, int fe, uint8_t delsys,
                      char *source_ip, satipc_transport_type transport,
-                     bool no_pids_all) {
+                     bool emulate_pids_all) {
     int i, k;
     adapter *ad;
     satipc *sip;
@@ -2086,7 +2081,8 @@ int add_satip_server(char *host, int port, int fe, uint8_t delsys,
     sip->tcp_size = 0;
     sip->tcp_data = NULL;
     sip->transport_type = transport;
-    sip->no_pids_all = no_pids_all;
+    // The server gets the pids the emulation adds instead of pids=all
+    ad->emulate_pids_all = emulate_pids_all;
 
     if (i + 1 > a_count)
         a_count = i + 1; // update adapter counter
@@ -2110,7 +2106,7 @@ void find_satip_adapter() {
     char host[100];
     char source_ip[100];
     int port;
-    bool no_pids_all;
+    bool emulate_pids_all;
     int fe;
     uint8_t delsys;
 
@@ -2123,7 +2119,7 @@ void find_satip_adapter() {
         std::string_view token = token_val;
         satipc_transport_type transport =
             opts.satip_rtsp_over_tcp ? SIP_TRANSPORT_TCP : SIP_TRANSPORT_UDP;
-        no_pids_all = false;
+        emulate_pids_all = false;
 
         if (!token.empty() && token[0] == '^') {
             token.remove_prefix(1);
@@ -2141,7 +2137,7 @@ void find_satip_adapter() {
             token.remove_prefix(1);
         }
         if (!token.empty() && token[0] == '~') {
-            no_pids_all = true;
+            emulate_pids_all = true;
             token.remove_prefix(1);
         }
 
@@ -2208,7 +2204,7 @@ void find_satip_adapter() {
         safe_strncpy(host, host_str.c_str());
 
         add_satip_server(host, port, fe, delsys, source_ip, transport,
-                         no_pids_all);
+                         emulate_pids_all);
     }
 }
 

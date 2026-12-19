@@ -26,6 +26,7 @@
 #include "utils/testing.h"
 
 #include "httpc.h"
+#include <array>
 #include <cstring>
 #include <fcntl.h>
 #include <string>
@@ -215,6 +216,13 @@ static int configured_tuners() {
     return count;
 }
 
+// The pids= (all) or addpids=/delpids= part of the next PLAY
+static std::string pids_url(adapter *ad, satipc *sip, bool all) {
+    std::array<char, 1000> url{};
+    satipc_get_pids(ad, sip, url.data(), static_cast<int>(url.size()), all);
+    return url.data();
+}
+
 int test_satip_getxml_data_parsing() {
     const std::string xml =
         "<root><satip:X_SATIPCAP>DVBS2-4,DVBT-2</satip:X_SATIPCAP></root>";
@@ -281,6 +289,28 @@ int test_tune_url_unknown_system() {
     memset(url, 'x', sizeof(url));
     tune_url(&ad, url, sizeof(url) - 1);
     ASSERT_EQUAL(url[0], 0, "tune string not terminated");
+    return 0;
+}
+
+// A ~ server gets the pids the emulation added, never pids=all.
+int test_satipc_get_pids_emulated() {
+    adapter ad{};
+    ad.id = 0;
+    ad.enabled = 1;
+    adapter *saved = a[0];
+    a[0] = &ad;
+    for (int pid : {8192, 0, 1, 100}) {
+        ASSERT_EQUAL(mark_pid_add(0, 0, pid), 0, "could not add the pid");
+        find_pid(0, pid)->flags = PID_STATE_ACTIVE;
+    }
+    satipc sip{};
+    ASSERT(pids_url(&ad, &sip, true) == "pids=all",
+           "a plain server gets pids=all");
+
+    ad.emulate_pids_all = 1;
+    ASSERT(pids_url(&ad, &sip, true) == "pids=0,1,100",
+           "an emulating server gets the added pids instead of all");
+    a[0] = saved;
     return 0;
 }
 
@@ -565,6 +595,8 @@ int main() {
               "testing a short tuner= string from the server");
     TEST_FUNC(test_tune_url_unknown_system(),
               "testing the tune string for an unknown system");
+    TEST_FUNC(test_satipc_get_pids_emulated(),
+              "test a ~ SAT>IP server gets the emulated pids, not all");
     TEST_FUNC(test_satipc_get_pids_add_and_del(),
               "test satipc_get_pids separates addpids/delpids with '&'");
     TEST_FUNC(test_satip_close_device_defers_sockets(),

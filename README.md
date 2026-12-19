@@ -120,7 +120,7 @@ Help
 
 * -i --priority prio: set the DVR thread priority to prio 
 
-* -k Emulate pids=all when the hardware does not support it, on enigma boxes is enabled by default 
+* -k Emulate pids=all when the hardware does not support it, on enigma boxes is enabled by default. For a SAT>IP server use ~ in -s 
 
 * -l specifies the modules comma separated that will have increased verbosity, 
 	logging to stdout in foreground mode or in /tmp/minisatip.log when a daemon
@@ -185,7 +185,7 @@ Help
 * -R --document-root directory: document root for the minisatip web page and images
 
 * -s --satip-servers [~][*][DELSYS:][FE_ID@][source_ip/]host[:port] - specify the remote satip host and port with delivery system DELSYS, it is possible to use multiple -s 
-	* [~] When using this symbol at start the `pids=all` call is replaced with `pids=0-20`
+	* [~] When using this symbol at start pids=all is emulated here: the server gets the PSI pids and the pids of the PMTs instead of `pids=all`
 	* [*] Use TCP if -O is not specified and UDP if -O is specified
 	* DELSYS - can be one of: dvbs, dvbs2, dvbt, dvbt2, dvbc, dvbc2, isdbt, atsc, dvbcb ( - DVBC_ANNEX_B ) [default: dvbs2]
 	* host - the server of the satip server

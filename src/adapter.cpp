@@ -112,6 +112,7 @@ adapter *adapter_alloc() {
     ad->db_snr_map = 1.0;
 
     ad->drop_encrypted = opts.drop_encrypted;
+    ad->emulate_pids_all = opts.emulate_pids_all;
 
     ad->lbuf = opts.adapter_buffer;
     // Slack past lbuf: content decrypt reads up to 16 bytes past the
@@ -164,6 +165,10 @@ void find_adapters() {
         return;
     init_find_adapter = 1;
     a_count = 0;
+    // An option that came before -k may have allocated an adapter
+    for (adapter *ad : a)
+        if (ad)
+            ad->emulate_pids_all = opts.emulate_pids_all;
 #ifndef DISABLE_LINUXDVB
     find_dvb_adapter();
 #endif
@@ -1058,7 +1063,7 @@ int update_pids(int aid) {
                 int pid = ad->pids[i].pid;
                 // For pids=all emulation add just the PAT pid. process_pmt will
                 // add the other pids
-                if (opts.emulate_pids_all && pid == 8192)
+                if (ad->emulate_pids_all && pid == 8192)
                     ad->pids[i].fd = -1;
                 else if (ad->set_pid &&
                          (ad->pids[i].fd = ad->set_pid(ad, pid)) < 0) {
@@ -2356,6 +2361,9 @@ char *get_adapter_pids(int aid, char *dest, int max_size) {
             ad->pids[i].flags == PID_STATE_NEW) {
             int pid = ad->pids[i].pid;
             if (pid == 8192) {
+                // An emulated pids=all lists the pids it added instead
+                if (ad->emulate_pids_all)
+                    continue;
                 strlcatf(dest, max_size, len, "all,");
                 break;
             } else

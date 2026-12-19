@@ -27,8 +27,10 @@
 #include "utils.h"
 #include "utils/testing.h"
 
+#include <algorithm>
 #include <linux/dvb/frontend.h>
 #include <string.h>
+#include <string>
 #include <string_view>
 #include <sys/socket.h>
 #include <thread>
@@ -40,6 +42,7 @@ char *get_adapter_name(int aid, char *dest, int max_size);
 int get_adapter_ccerrs(int aid);
 int get_adapter_ccerrs2(int aid);
 int get_adapter_decerrs(int aid);
+void find_adapters();
 
 int test_get_lnb_hiband_universal() {
     transponder tp;
@@ -383,6 +386,45 @@ int test_update_pids_max_pids_floor() {
 
     for (auto &slot : a)
         slot = nullptr;
+    return 0;
+}
+
+static std::vector<int> hw_pids; // pids that reached the hardware filters
+static int record_set_pid(adapter *, int pid) {
+    hw_pids.push_back(pid);
+    return 100;
+}
+
+// -k covers an adapter that -d allocated, whichever option comes first
+int test_emulation_option_order() {
+    const auto saved_emulate = opts.emulate_pids_all;
+    const auto saved_disable_dvb = opts.disable_dvb;
+    opts.disable_dvb = 1; // no tuners of this machine
+    a.fill(nullptr);
+    // -d before -k goes first, find_adapters() works once per process
+    for (const bool emulate_first : {false, true}) {
+        opts.emulate_pids_all = emulate_first;
+        std::string option = "0:1-0";
+        set_diseqc_adapters(option.data());
+        opts.emulate_pids_all = 1;
+        find_adapters();
+
+        adapter *ad = a[0];
+        ASSERT(ad, "-d did not allocate the adapter");
+        ad->enabled = 1;
+        ad->set_pid = record_set_pid;
+        hw_pids.clear();
+        ASSERT_EQUAL(mark_pid_add(0, 0, 8192), 0, "could not add pids=all");
+        ASSERT_EQUAL(update_pids(0), 0, "update_pids failed");
+        ASSERT(std::ranges::contains(hw_pids, 0), "pid 0 was not added");
+        ASSERT(!std::ranges::contains(hw_pids, 8192),
+               "8192 reached the hardware filters");
+        free(ad->buf);
+        delete ad;
+        a[0] = nullptr;
+    }
+    opts.emulate_pids_all = saved_emulate;
+    opts.disable_dvb = saved_disable_dvb;
     return 0;
 }
 
@@ -1029,6 +1071,8 @@ int main() {
 #endif
     TEST_FUNC(test_compare_slave_parameters(),
               "test compare_slave_parameters with std::optional");
+    TEST_FUNC(test_emulation_option_order(),
+              "test -k with an adapter allocated by -d, in both orders");
     TEST_FUNC(test_mark_pid_add_bounds(), "test mark_pid_add pid bounds");
     TEST_FUNC(test_next_pid_order_concurrent(),
               "test concurrent next_pid_order hands out unique orders");
