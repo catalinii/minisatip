@@ -523,6 +523,7 @@ static int build_cat(uint8_t *b, int version, const int *caids, const int *pids,
 }
 
 void clear_pmt_for_adapter(int aid);
+int sync_pids(int sid, int aid, transponder *tp);
 static int ca_cat_calls;
 static int count_ca_cat(adapter *) {
     ca_cat_calls++;
@@ -639,6 +640,12 @@ int test_cat_filter_on_demand() {
     cat_filter_users(ad.id, -1);
     update_cat_filter(&ad);
     ASSERT_EQUAL(ad.cat_filter, -1, "the CAT filter outlived its users");
+    opts.emulate_pids_all = 1;
+    update_cat_filter(&ad);
+    ASSERT(ad.cat_filter >= 0, "emulation needs the CAT filter");
+    opts.emulate_pids_all = 0;
+    update_cat_filter(&ad);
+    ASSERT_EQUAL(ad.cat_filter, -1, "the CAT filter outlived emulation");
 
     // No free filter: logged and tried again later, not lost
     std::vector<int> taken;
@@ -666,6 +673,176 @@ int test_cat_filter_on_demand() {
     close_adapter(ad.id);
     ASSERT_EQUAL(ad.cat_filter, -1, "the closed adapter kept the CAT filter");
     ASSERT(!get_filter(old_id), "the CAT filter is still allocated");
+    a[0] = nullptr;
+    return 0;
+}
+
+static bool has_sid(adapter *ad, int pid, int sid) {
+    SPid *p = find_pid(ad->id, pid);
+    return p && p->sid.count(sid);
+}
+
+// pids=all emulation passes the EMM pids of the CAT as well.
+int test_emulate_add_emm_pids() {
+    adapter ad = {};
+    ad.enabled = 1;
+    ad.pat_filter = ad.sdt_filter = ad.cat_filter = -1;
+    a[0] = &ad;
+    opts.emulate_pids_all = 1;
+    mark_pid_add(0, ad.id, 8192);
+    mark_pid_add(1, ad.id, 8192);
+    // A running PMT whose ECM pid 1543 the CAT also lists as an EMM pid
+    SPMT *pmt = new SPMT();
+    pmts.slot(0) = pmt;
+    pmt->enabled = 1;
+    pmt->adapter = 0;
+    pmt_add_caid(pmt, 0x0B01, 1543, NULL, 0);
+    ad.active_pmts = 1;
+    ad.active_pmt[0] = 0;
+
+    uint8_t cat[64];
+    int caids[] = {0x0664, 0x1830, 0x1833, 0x0b00, 0x0b01};
+    // 1542 is shared by two CAIDs, 31 is reserved and not an EMM pid
+    int pids[] = {1541, 1542, 1542, 31, 1543};
+    int len = build_cat(cat, 3, caids, pids, 5);
+    process_cat(0, cat, len, &ad);
+    for (int pid : {1541, 1542, 1543})
+        ASSERT(has_sid(&ad, pid, 0) && has_sid(&ad, pid, 1),
+               "the EMM pid should go to both streams");
+    ASSERT(!find_pid(ad.id, 31), "reserved pid 31 added as EMM pid");
+
+    // A new CAT version replaces the EMM pids; stream 2 asked for 1541 itself
+    mark_pid_add(2, ad.id, 1541);
+    int caids2[] = {0x0664};
+    int pids2[] = {1600};
+    len = build_cat(cat, 4, caids2, pids2, 1);
+    process_cat(0, cat, len, &ad);
+    ASSERT(has_sid(&ad, 1600, 0) && has_sid(&ad, 1600, 1),
+           "the EMM pid of the new CAT is missing");
+    for (int pid : {1541, 1542})
+        ASSERT(!has_sid(&ad, pid, 0) && !has_sid(&ad, pid, 1),
+               "an EMM pid of the old CAT stayed");
+    ASSERT(has_sid(&ad, 1541, 2), "stream 2 lost the pid it asked for");
+    ASSERT(!find_pid(ad.id, 1542), "the old EMM pid was not released");
+    ASSERT(has_sid(&ad, 1543, 0) && has_sid(&ad, 1543, 1),
+           "the ECM pid of the PMT went with the old CAT");
+
+    // An empty CAT releases them all; a next CAT is not used yet
+    len = build_cat(cat, 5, caids2, pids2, 0);
+    process_cat(0, cat, len, &ad);
+    ASSERT(!find_pid(ad.id, 1600), "an empty CAT kept the old EMM pid");
+    int pids3[] = {1650};
+    len = build_cat(cat, 6, caids2, pids3, 1, 0, 0, false);
+    process_cat(0, cat, len, &ad);
+    ASSERT(!find_pid(ad.id, 1650), "a next CAT added its EMM pid");
+
+    // DDCI_SID = 257 must not hide pid 49 for stream 1 behind pid 48
+    mark_pid_add(DDCI_SID, ad.id, 48);
+    int pids4[] = {49};
+    len = build_cat(cat, 7, caids2, pids4, 1);
+    process_cat(0, cat, len, &ad);
+    ASSERT(has_sid(&ad, 49, 0) && has_sid(&ad, 49, 1),
+           "the DDCI pid 48 hid EMM pid 49 from a stream");
+
+    // Without emulation the CAT adds nothing
+    opts.emulate_pids_all = 0;
+    int pids5[] = {1700};
+    len = build_cat(cat, 8, caids2, pids5, 1);
+    process_cat(0, cat, len, &ad);
+    ASSERT(!find_pid(ad.id, 1700), "an EMM pid was added without -k");
+
+    delete pmts[0];
+    pmts.slot(0) = nullptr;
+    a[0] = nullptr;
+    return 0;
+}
+
+// A PAT with a new TSID but no retune drops the EMM pids of the old CAT.
+int test_emm_pids_new_tsid() {
+    adapter ad = {};
+    ad.enabled = 1;
+    ad.pat_filter = ad.sdt_filter = ad.cat_filter = -1;
+    a[0] = &ad;
+    opts.emulate_pids_all = 1;
+    mark_pid_add(0, ad.id, 8192);
+    uint8_t pat[32], cat[32];
+    int caids[] = {0x0664}, old_pid[] = {1541}, new_pid[] = {1600};
+
+    process_pat(-1, pat, build_pat(pat, 100, 1, nullptr, nullptr, 0), &ad);
+    process_cat(0, cat, build_cat(cat, 3, caids, old_pid, 1), &ad);
+    ASSERT(has_sid(&ad, 1541, 0), "the EMM pid of TSID 100 is missing");
+    // The same EMM pids in a new version need no update_pids()
+    mark_pid_add(5, ad.id, 3000);
+    process_cat(0, cat, build_cat(cat, 4, caids, old_pid, 1), &ad);
+    SPid *waiting = find_pid(ad.id, 3000);
+    ASSERT(waiting && waiting->flags == PID_STATE_NEW,
+           "an unchanged EMM set updated the pids");
+    process_pat(-1, pat, build_pat(pat, 101, 1, nullptr, nullptr, 0), &ad);
+    process_cat(0, cat, build_cat(cat, 3, caids, new_pid, 1), &ad);
+    ASSERT(has_sid(&ad, 1600, 0), "the EMM pid of TSID 101 is missing");
+    ASSERT(!find_pid(ad.id, 1541), "the EMM pid of TSID 100 stayed");
+
+    opts.emulate_pids_all = 0;
+    a[0] = nullptr;
+    return 0;
+}
+
+// With every pid slot in use an EMM pid is still replaced one for one.
+int test_emm_pid_full_table() {
+    adapter ad = {};
+    ad.enabled = 1;
+    ad.pat_filter = ad.sdt_filter = ad.cat_filter = -1;
+    a[0] = &ad;
+    opts.emulate_pids_all = 1;
+    mark_pid_add(0, ad.id, 8192);
+    uint8_t cat[32];
+    int caids[] = {0x0664}, old_pid[] = {1541}, new_pid[] = {1600};
+
+    process_cat(0, cat, build_cat(cat, 1, caids, old_pid, 1), &ad);
+    ASSERT(has_sid(&ad, 1541, 0), "the first EMM pid is missing");
+    int pid = 2000;
+    while (mark_pid_add(3, ad.id, pid) == 0)
+        pid++;
+    update_pids(ad.id);
+    process_cat(0, cat, build_cat(cat, 2, caids, new_pid, 1), &ad);
+    ASSERT(has_sid(&ad, 1600, 0), "the new EMM pid found no slot");
+    ASSERT(!find_pid(ad.id, 1541), "the old EMM pid stayed");
+
+    opts.emulate_pids_all = 0;
+    a[0] = nullptr;
+    return 0;
+}
+
+// An addpids= of a pids=all stream keeps the pid when the CAT drops it.
+int test_emm_pid_explicit_request() {
+    adapter ad = {};
+    ad.enabled = 1;
+    ad.pat_filter = ad.sdt_filter = ad.cat_filter = -1;
+    a[0] = &ad;
+    opts.emulate_pids_all = 1;
+    uint8_t cat[32];
+    int caids[] = {0x0664}, old_pid[] = {1541}, new_pid[] = {1600};
+    transponder tp;
+    tp.pids = {8192};
+    sync_pids(0, ad.id, &tp);
+    process_cat(0, cat, build_cat(cat, 1, caids, old_pid, 1), &ad);
+    ASSERT(has_sid(&ad, 1541, 0), "the EMM pid is missing");
+
+    tp.pids.insert(1541); // addpids=1541
+    sync_pids(0, ad.id, &tp);
+    process_cat(0, cat, build_cat(cat, 2, caids, new_pid, 1), &ad);
+    ASSERT(has_sid(&ad, 1600, 0), "the new EMM pid is missing");
+    ASSERT(has_sid(&ad, 1541, 0), "the stream lost the pid it asked for");
+
+    // After delpids=1541 the pid is an emulated one again
+    tp.pids.erase(1541);
+    sync_pids(0, ad.id, &tp);
+    process_cat(0, cat, build_cat(cat, 3, caids, old_pid, 1), &ad);
+    ASSERT(has_sid(&ad, 1541, 0), "the EMM pid did not come back");
+    process_cat(0, cat, build_cat(cat, 4, caids, new_pid, 1), &ad);
+    ASSERT(!has_sid(&ad, 1541, 0), "delpids left the pid requested");
+
+    opts.emulate_pids_all = 0;
     a[0] = nullptr;
     return 0;
 }
@@ -4152,6 +4329,13 @@ int main() {
               "testing assemble_packet with multiple packets");
     TEST_FUNC(test_emulate_add_all_pids(),
               "testing test_emulate_add_all_pids failed")
+    TEST_FUNC(test_emulate_add_emm_pids(),
+              "testing the CAT EMM pids for pids=all emulation")
+    TEST_FUNC(test_emm_pids_new_tsid(), "testing EMM pids on a new TSID")
+    TEST_FUNC(test_emm_pid_full_table(),
+              "testing an EMM pid swap in a full pid table")
+    TEST_FUNC(test_emm_pid_explicit_request(),
+              "testing an addpids= next to pids=all emulation")
     TEST_FUNC(test_parse_cat(), "testing the CAT descriptor parser")
     TEST_FUNC(test_process_cat_store(),
               "testing that the CAT filter keeps the CAT for the CAs")

@@ -960,7 +960,7 @@ int update_pids(int aid) {
     ad->updating_pids = 1;
     LOGM("Updating pids for adapter %d", ad->id);
 #ifndef DISABLE_PMT
-    emulate_add_all_pids(ad);
+    bool emulated = emulate_add_all_pids(ad);
     for (i = 0; i < MAX_PIDS; i++)
         if (ad->pids[i].flags == PID_STATE_DELETED)
             pmt_pid_del(ad, ad->pids[i].pid);
@@ -994,6 +994,16 @@ int update_pids(int aid) {
             ad->pids[i].packets2 = 0;
             ad->pids[i].packets = 0;
         }
+
+#ifndef DISABLE_PMT
+    // An emulated pid that found the table full gets the slots freed above
+    if (!emulated) {
+        emulate_add_all_pids(ad);
+        for (i = 0; i < MAX_PIDS; i++)
+            if (ad->pids[i].flags == PID_STATE_NEW)
+                pmt_pid_add(ad, ad->pids[i].pid);
+    }
+#endif
 
     for (i = 0; i < MAX_PIDS; i++)
         if (ad->pids[i].flags == PID_STATE_NEW) {
@@ -1192,11 +1202,13 @@ void mark_pid_deleted(int aid, int sid, int _pid, SPid *p) {
         if (p->flags != PID_STATE_INACTIVE)
             p->flags = PID_STATE_DELETED;
         p->sid.clear();
+        p->requested.clear();
         p->order = 0;
         return;
     }
     // sid != -1
     p->sid.erase(sid);
+    p->requested.erase(sid);
     if (!spid_has_client_sid(p))
         p->order = 0;
     bool is_empty = p->sid.empty();
@@ -1272,6 +1284,7 @@ int mark_pid_add(int sid, int aid, int _pid) {
             ad->pids[i].flags = PID_STATE_NEW;
             ad->pids[i].pid = _pid;
             ad->pids[i].sid.clear();
+            ad->pids[i].requested.clear();
             ad->pids[i].order = 0;
             if (sid != PID_STREAM_ID_UNDEFINED)
                 ad->pids[i].sid.insert(sid);
@@ -1371,7 +1384,10 @@ int sync_pids(int sid, int aid, transponder *tp) {
             if (mark_pid_add(sid, aid, pid) < 0) {
                 return -1;
             }
+            p = find_pid(aid, pid);
         }
+        if (p)
+            p->requested.insert(sid);
     }
     return 0;
 }

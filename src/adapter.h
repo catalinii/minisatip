@@ -85,6 +85,7 @@ typedef struct struct_pid {
     int count;
 #endif
     std::unordered_set<int> sid;
+    std::unordered_set<int> requested; // sids that listed the pid themselves
     bool has_stream(int id) { return sid.count(id) > 0; }
     // Subscription order: ++pid_order_seq when the first client sid is
     // added, 0 when no client sid is left. Smaller wins PMT contention.
@@ -200,6 +201,10 @@ struct struct_adapter {
     int64_t cat_retry = 0; // a failed CAT filter is tried again from then
     SCat cat;              // kept by process_cat() under the adapter lock
     SCatTable cat_table;
+    // EMM pids of the complete CAT, sorted: a leaf lock, DDCI also runs
+    // update_pids() from other adapters' threads
+    SMutex emm_mutex;
+    std::vector<int> emm_pids;
 #endif
 
     int (*set_pid)(adapter *ad, int i_pid);
