@@ -42,7 +42,6 @@ typedef struct struct_satipc {
     int satip_fe;
     char last_cmd;
     satipc_transport_type transport_type;
-    bool no_pids_all;
     char state;
     int64_t last_setup, last_connect, last_close, last_response_sent;
     uint8_t addpids, setup_pids;

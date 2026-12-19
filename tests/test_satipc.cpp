@@ -284,6 +284,32 @@ int test_tune_url_unknown_system() {
     return 0;
 }
 
+// A ~ server gets the pids the emulation added, never pids=all.
+int test_satipc_get_pids_emulated() {
+    adapter ad = {};
+    ad.id = 0;
+    ad.enabled = 1;
+    adapter *saved = a[0];
+    a[0] = &ad;
+    for (int pid : {8192, 0, 1, 100}) {
+        ASSERT_EQUAL(mark_pid_add(0, 0, pid), 0, "could not add the pid");
+        find_pid(0, pid)->flags = PID_STATE_ACTIVE;
+    }
+    char url[1000];
+    satipc sip = {};
+    url[0] = 0;
+    satipc_get_pids(&ad, &sip, url, sizeof(url), 1);
+    ASSERT(strcmp(url, "pids=all") == 0, "a plain server gets pids=all");
+
+    ad.emulate_pids_all = 1;
+    url[0] = 0;
+    satipc_get_pids(&ad, &sip, url, sizeof(url), 1);
+    ASSERT(strcmp(url, "pids=0,1,100") == 0,
+           "an emulating server gets the added pids instead of all");
+    a[0] = saved;
+    return 0;
+}
+
 int test_satipc_get_pids_add_and_del() {
     adapter ad = {};
     ad.id = 0; // no adapter registered, get_adapter_pids returns ""
@@ -565,6 +591,8 @@ int main() {
               "testing a short tuner= string from the server");
     TEST_FUNC(test_tune_url_unknown_system(),
               "testing the tune string for an unknown system");
+    TEST_FUNC(test_satipc_get_pids_emulated(),
+              "test a ~ SAT>IP server gets the emulated pids, not all");
     TEST_FUNC(test_satipc_get_pids_add_and_del(),
               "test satipc_get_pids separates addpids/delpids with '&'");
     TEST_FUNC(test_satip_close_device_defers_sockets(),
