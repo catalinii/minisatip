@@ -610,6 +610,8 @@
 					if (state['key_enabled'][j] == 1 && state['key_adapter'][j] == i) {
 						myTable += "CHANNEL: " + state['key_channel'][j] + "<br />";
 						myTable += "SYSTEM: " + state['key_cardsystem'][j] + "<br />";
+						if (state['key_caid'] && state['key_caid'][j])
+							myTable += "CAID: " + state['key_caid'][j].toString(16).toUpperCase().padStart(4, '0') + " (ECM pid " + state['key_info_pid'][j] + ")<br />";
 						myTable += "PMT: " + state['key_pmt'][j] + "<br />";
 						if (state['key_ecmpids'] && state['key_ecmpids'][j])
 							myTable += "ECM: " + formatPids(state['key_ecmpids'][j]) + "<br />";
