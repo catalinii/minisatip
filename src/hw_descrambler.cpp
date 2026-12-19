@@ -24,6 +24,13 @@
 #include <unordered_map>
 #include <unordered_set>
 
+std::string get_ca_device_path(const adapter *ad) {
+    if (!ad)
+        return "";
+    return "/dev/dvb/adapter" + std::to_string(ad->pa) + "/ca" +
+           std::to_string(ad->demux_index());
+}
+
 namespace {
 constexpr int DEFAULT_MAX_DESCRAMBLERS = 16;
 constexpr int MAX_SLOTS = 64;
@@ -40,13 +47,6 @@ struct HwKey {
 
     explicit HwKey(int algorithm) : algo(algorithm) {}
 };
-
-std::string get_ca_device_path(const adapter *ad) {
-    if (!ad)
-        return "";
-    return "/dev/dvb/adapter" + std::to_string(ad->pa) + "/ca" +
-           std::to_string(ad->fn);
-}
 
 int get_max_descramblers(int ca_fd) {
     struct ca_descr_info info{};
@@ -314,7 +314,7 @@ void hw_set_cw(SCW *cw, SPMT *pmt) {
 
     LOG("hw_descrambler: hw_set_cw called for PMT %d, adapter %d "
         "(pa %d, ca %d), slot %d/%d, algo %d, parity %d",
-        pmt->id, pmt->adapter, ad->pa, ad->fn, k->slot_index,
+        pmt->id, pmt->adapter, ad->pa, ad->demux_index(), k->slot_index,
         k->num_descramblers, cw->algo, cw->parity);
 
     // 1. Configure Hardware Descrambler Algorithm Mode using pmt.h CA_ALGO_*

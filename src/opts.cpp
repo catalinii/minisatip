@@ -19,10 +19,13 @@
  */
 
 #include "opts.h"
+#include "adapter.h"
 #include "socketworks.h"
 #include "utils.h"
 #include "utils/logging/logging.h"
 #include "utils/dvb/dvb_support.h"
+#include <cerrno>
+#include <cstdlib>
 #include <stdio.h>
 #include <string.h>
 
@@ -71,4 +74,16 @@ int parse_sdt_charset_opt(const char *arg) {
         !strcmp(arg, "iso8859-1"))
         return DVB_CHARSET_LATIN1;
     return -1;
+}
+
+// Parses --demux-offset, returns 0..MAX_ADAPTERS-1, or -1 on error.
+int parse_demux_offset_opt(const char *arg) {
+    if (!arg || *arg == '\0')
+        return -1;
+    char *end = nullptr;
+    errno = 0;
+    long o = std::strtol(arg, &end, 10);
+    if (errno != 0 || end == arg || *end != '\0' || o < 0 || o >= MAX_ADAPTERS)
+        return -1;
+    return static_cast<int>(o);
 }

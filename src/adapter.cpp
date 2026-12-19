@@ -306,7 +306,7 @@ int init_hw(int i) {
                        ad->id);
     }
 
-    if (opts.enigma && ad->dmx_source == -1)
+    if ((opts.enigma || opts.demux_offset > 0) && ad->dmx_source == -1)
         ad->dmx_source = ad->fn;
 
     if ((rv = ad->open(ad))) {

@@ -71,6 +71,9 @@ typedef struct struct_pid {
     uint32_t order = 0;
 } SPid;
 
+// Actual demux/dvr/ca device index for a physical frontend number.
+inline int demux_index_for_frontend(int fn) { return fn + opts.demux_offset; }
+
 typedef struct struct_adapter adapter;
 struct struct_adapter {
     // is_adapter_active() and others read it without the adapter lock
@@ -185,6 +188,7 @@ struct struct_adapter {
                (hiband.has_value() && *hiband != old_hiband) ||
                pos != old_diseqc;
     }
+    int demux_index() const { return demux_index_for_frontend(fn); }
 };
 
 extern std::array<adapter *, MAX_ADAPTERS> a;

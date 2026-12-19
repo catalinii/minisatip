@@ -8,6 +8,7 @@
 #include <array>
 #include <cstdint>
 #include <linux/dvb/ca.h>
+#include <string>
 #include <sys/ioctl.h>
 #include <unordered_set>
 
@@ -61,7 +62,8 @@ int hw_ca_init_dev(adapter *ad);
 int hw_ca_del_pmt(adapter *ad, SPMT *pmt);
 int hw_ca_close_dev(adapter *ad);
 
-// Test hook: pids currently tracked as bound for a PMT.
+// Test hooks for hardware descrambler state and device path mapping.
 std::unordered_set<int> hw_bound_pids_for_test(int pa, int pmt_id);
+std::string get_ca_device_path(const adapter *ad);
 
 #endif // HW_DESCRAMBLER_H
