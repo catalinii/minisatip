@@ -20,6 +20,7 @@
 #include "adapter.h"
 #include "dvb.h"
 #include "minisatip.h"
+#include "pmt.h"
 #include "utils.h"
 #include "utils/testing.h"
 
@@ -35,6 +36,10 @@ extern bool dvb_lock_retry_update(adapter *ad, int64_t now, bool status_valid);
 extern int dvb_get_signal(adapter *ad);
 extern int dvb_tune(int aid, transponder *tp);
 extern int setup_switch(adapter *ad, bool force);
+extern int dvb_is_psi(adapter *ad, int pid);
+extern int pmt_del(int id);
+extern void pmt_add_caid(SPMT *pmt, int caid, int capid, uint8_t *data,
+                         int len);
 
 static int lock_recovery_wakeup_calls;
 
@@ -664,6 +669,33 @@ int test_dvb_signal_multiplier_saturates() {
     return 0;
 }
 
+int test_dvb_is_psi_ecm_pid() {
+    adapter ad{};
+    ad.id = 2;
+    adapter other{};
+    other.id = 3;
+
+    ASSERT_EQUAL(dvb_is_psi(&ad, 0), 1, "pid < 32 is PSI");
+    ASSERT_EQUAL(dvb_is_psi(&ad, 1920), 0, "video pid is not PSI");
+    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0, "unknown pid is not PSI");
+
+    int pmt_id = pmt_add(ad.id, 0x132F, 107);
+    ASSERT(pmt_id >= 0, "pmt_add failed");
+    SPMT *pmt = get_pmt(pmt_id);
+    ASSERT(pmt != NULL, "get_pmt failed");
+    pmt_add_caid(pmt, 0x0650, 122, nullptr, 0);
+
+    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 1, "active PMT ECM pid is PSI");
+    ASSERT_EQUAL(dvb_is_psi(&other, 122), 0,
+                 "ECM pid on another adapter is not PSI");
+
+    pmt->state = PMT_CACHED;
+    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0, "cached PMT ECM pid is not PSI");
+
+    pmt_del(pmt_id);
+    return 0;
+}
+
 int main() {
     opts.log = 1;
     opts.debug = 255;
@@ -695,5 +727,7 @@ int main() {
               "test shared demux fd pid sequence");
     TEST_FUNC(test_dvb_signal_multiplier_saturates(),
               "test DVB signal multiplier saturates");
+    TEST_FUNC(test_dvb_is_psi_ecm_pid(),
+              "test dvb_is_psi routes active PMT ECM pids to PSI filter");
     return 0;
 }
