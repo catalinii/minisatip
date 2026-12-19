@@ -726,6 +726,9 @@ int test_demux_index() {
     ASSERT_EQUAL(ad.demux_index(), 8, "offset 7 maps ad->fn 1 to demux 8");
 
     opts.demux_offset = saved_offset;
+    return 0;
+}
+
 // DEC-ERRORS sums undecrypted packets over all ACTIVE pids, the
 // same way ad_ccerr/ad_ccerr2 do since #1580.
 int test_get_adapter_decerrs() {
