@@ -122,6 +122,7 @@ adapter *adapter_alloc() {
     // filter for pid 0
     ad->pat_filter = -1;
     ad->sdt_filter = -1;
+    ad->cat_filter = -1;
 #endif
     return ad;
 }

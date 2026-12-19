@@ -27,6 +27,7 @@ typedef struct struct_CA_op {
     ca_pmt_add_action ca_add_pmt;
     ca_pmt_action ca_del_pmt;
     ca_device_action ca_init_dev, ca_close_dev, ca_ts;
+    ca_device_action ca_cat; // a CAT section arrived, kept in ad->cat
 } SCA_op;
 
 typedef struct struct_CA_AD {
@@ -59,6 +60,7 @@ int send_pmt_to_cas(adapter *ad, SPMT *pmt);
 void close_pmt_for_ca(int i, adapter *ad, SPMT *pmt);
 int close_pmt_for_cas(adapter *ad, SPMT *pmt);
 void tables_ca_ts(adapter *ad);
+void tables_ca_cat(adapter *ad);
 int match_caid(SPMT *pmt, int caid, int mask);
 int match_ca_caid(int ica, int aid, int caid);
 
