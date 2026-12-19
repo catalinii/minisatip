@@ -33,6 +33,7 @@
 #include "utils/ticks.h"
 
 #include <algorithm>
+#include <iterator>
 #include <ranges>
 #include <span>
 
@@ -1464,17 +1465,41 @@ void mark_pids_null(adapter *ad) {
     }
 }
 
-#define MAKE_KEY(pid, sid) (((pid) << 8) | (sid))
-void emulate_add_all_pids(adapter *ad) {
-    std::unordered_set<int> pids;
+// The EMM pids of a complete CAT, sorted and each once
+static std::vector<int> cat_emm_pids(const SCatTable &table) {
+    std::vector<int> pids;
+    for (const auto &part : table.parts)
+        if (part)
+            for (const auto &e : *part)
+                if (valid_emm_pid(e.pid))
+                    pids.push_back(e.pid);
+    std::ranges::sort(pids);
+    auto [first, last] = std::ranges::unique(pids);
+    pids.erase(first, last);
+    return pids;
+}
+
+// A pid and a stream as one key; the sid keeps all its bits (DDCI_SID)
+#define MAKE_KEY(pid, sid)                                                     \
+    ((static_cast<int64_t>(pid) << 32) | static_cast<uint32_t>(sid))
+bool emulate_add_all_pids(adapter *ad) {
+    std::unordered_set<int64_t> pids;
     SPid *p_all = find_pid(ad->id, 8192);
     int i, j;
 
-    if (!opts.emulate_pids_all)
-        return;
+    if (!opts.emulate_pids_all || !p_all)
+        return true;
 
-    if (!p_all)
-        return;
+    std::vector<int> emm_pids;
+    {
+        std::lock_guard<SMutex> lock(ad->emm_mutex);
+        emm_pids = ad->emm_pids;
+    }
+    bool added = true;
+    auto add = [&](int sid, int pid) {
+        if (mark_pid_add(sid, ad->id, pid) < 0)
+            added = false;
+    };
 
     // cache pids states to add all streams to each new pid
     for (i = 0; i < MAX_PIDS; i++)
@@ -1489,14 +1514,14 @@ void emulate_add_all_pids(adapter *ad) {
             if (!pmt)
                 continue;
             if (!pids.count(MAKE_KEY(pmt->pid, sid)))
-                mark_pid_add(sid, ad->id, pmt->pid);
+                add(sid, pmt->pid);
 
             for (const auto &stream_pid : pmt->stream_pids) {
                 if (pids.count(MAKE_KEY(stream_pid.pid, sid)))
                     continue;
                 LOG("%s: adding pid %d sid %d to emulate all pids",
                     __FUNCTION__, stream_pid.pid, sid);
-                mark_pid_add(sid, ad->id, stream_pid.pid);
+                add(sid, stream_pid.pid);
             }
 
             // The ECMs, for clients that descramble themselves
@@ -1506,8 +1531,17 @@ void emulate_add_all_pids(adapter *ad) {
                     continue;
                 LOG("%s: adding ECM pid %d sid %d to emulate all pids",
                     __FUNCTION__, ecm_pid, sid);
-                mark_pid_add(sid, ad->id, ecm_pid);
+                add(sid, ecm_pid);
             }
+        }
+
+        // The EMMs listed in the CAT, for the same clients
+        for (int emm_pid : emm_pids) {
+            if (pids.count(MAKE_KEY(emm_pid, sid)))
+                continue;
+            LOG("%s: adding EMM pid %d sid %d to emulate all pids",
+                __FUNCTION__, emm_pid, sid);
+            add(sid, emm_pid);
         }
 
         for (auto fpid : EMU_PIDS_ALL_ENFORCED_PIDS_LIST) {
@@ -1516,14 +1550,15 @@ void emulate_add_all_pids(adapter *ad) {
             LOG("%s: adding (enforced) pid %d sid %d to emulate all "
                 "pids",
                 __FUNCTION__, fpid, sid);
-            mark_pid_add(sid, ad->id, fpid);
+            add(sid, fpid);
         }
         if (!ad->drop_encrypted) {
             LOG("%s: adding (enforced) pid 8191 (NULL) too", __FUNCTION__);
             if (!pids.count(MAKE_KEY(8191, sid)))
-                mark_pid_add(sid, ad->id, 8191);
+                add(sid, 8191);
         }
     }
+    return added;
 }
 #undef MAKE_KEY
 
@@ -1775,6 +1810,32 @@ int cache_pmts_for_adapter(int aid) {
     return 0;
 }
 
+// Publishes the adapter's EMM pids. The dropped ones leave the pids=all
+// streams that did not list them; a PMT pid comes back in update_pids().
+static bool replace_emm_pids(adapter *ad, std::vector<int> next) {
+    std::vector<int> gone;
+    {
+        std::lock_guard<SMutex> lock(ad->emm_mutex);
+        if (next == ad->emm_pids)
+            return false;
+        std::ranges::set_difference(ad->emm_pids, next,
+                                    std::back_inserter(gone));
+        ad->emm_pids = std::move(next);
+    }
+    SPid *p_all = opts.emulate_pids_all ? find_pid(ad->id, 8192) : nullptr;
+    for (int pid : gone) {
+        SPid *p = p_all ? find_pid(ad->id, pid) : nullptr;
+        if (p)
+            for (int sid : p_all->sid)
+                if (!p->requested.contains(sid)) {
+                    LOG("%s: removing EMM pid %d sid %d", __FUNCTION__, pid,
+                        sid);
+                    mark_pid_deleted(ad->id, sid, pid, p);
+                }
+    }
+    return true;
+}
+
 void clear_pmt_for_adapter(int aid) {
     uint8_t filter[FILTER_SIZE], mask[FILTER_SIZE];
     adapter *ad = get_adapter(aid);
@@ -1794,6 +1855,7 @@ void clear_pmt_for_adapter(int aid) {
         set_filter_flags(ad->sdt_filter, FILTER_PERMANENT | FILTER_CRC);
         ad->cat = SCat{};
         ad->cat_table = SCatTable{};
+        replace_emm_pids(ad, {}); // also on a new TSID without a retune
     }
     ad->active_pmts = 0;
     return;
@@ -2016,6 +2078,10 @@ int process_cat(int, unsigned char *b, int len, void *opaque) {
         for (const auto &part : ad->cat_table.parts)
             for (const auto &e : *part)
                 LOG("CAT AD %d: CAID %04X EMM pid %d", ad->id, e.caid, e.pid);
+        // pids=all emulation passes the EMM pids too
+        if (replace_emm_pids(ad, cat_emm_pids(ad->cat_table)) &&
+            opts.emulate_pids_all)
+            update_pids(ad->id);
     }
 #ifndef DISABLE_TABLES
     tables_ca_cat(ad);
@@ -2023,8 +2089,11 @@ int process_cat(int, unsigned char *b, int len, void *opaque) {
     return 0;
 }
 
-// The CAT filter is needed while DDCI maps the adapter's pid 1
-static bool cat_wanted(const adapter *ad) { return ad->cat_users > 0; }
+// The CAT filter is needed for pids=all emulation and while DDCI maps the
+// adapter's pid 1
+static bool cat_wanted(const adapter *ad) {
+    return opts.emulate_pids_all || ad->cat_users > 0;
+}
 
 // Frees the CAT filter and the CAT; also when the adapter closes, the next
 // tune adds it again

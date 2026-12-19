@@ -289,6 +289,6 @@ int pmt_add_ca_descriptor(SPMT *pmt, uint8_t *buf, int buf_len, int sca_id);
 void stop_pmt(SPMT *pmt, adapter *ad);
 size_t pmt_add_stream_pid(SPMT *pmt, int pid, uint8_t type, bool is_audio,
                           bool is_video);
-void emulate_add_all_pids(adapter *ad);
+bool emulate_add_all_pids(adapter *ad); // false: a pid found no free slot
 void pmt_add_caid(SPMT *pmt, int caid, int capid, uint8_t *data, int len);
 #endif
