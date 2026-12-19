@@ -335,7 +335,7 @@ int test_emulate_add_all_pids() {
     pmts.slot(0) = pmt;
     pmt->enabled = 1;
     pmt->adapter = 0;
-    opts.emulate_pids_all = 1;
+    ad.emulate_pids_all = 1;
     SStreamPid sp{.type = 1,
                   .pid = 100,
                   .is_audio = false,
@@ -587,7 +587,7 @@ int test_emulate_add_emm_pids() {
     ad.enabled = 1;
     ad.pat_filter = ad.sdt_filter = ad.cat_filter = -1;
     a[0] = &ad;
-    opts.emulate_pids_all = 1;
+    ad.emulate_pids_all = 1;
     mark_pid_add(0, ad.id, 8192);
     mark_pid_add(1, ad.id, 8192);
 
@@ -613,7 +613,7 @@ int test_emulate_add_emm_pids() {
     ASSERT(find_pid(ad.id, 1600), "the EMM pid of the new CAT is missing");
 
     // Without emulation the CAT adds nothing
-    opts.emulate_pids_all = 0;
+    ad.emulate_pids_all = 0;
     int pids3[] = {1700};
     len = build_cat(cat, 5, caids2, pids3, 1);
     process_cat(0, cat, len, &ad);
@@ -2655,7 +2655,7 @@ int test_pids_all_expands_pmt_pids() {
     a[0] = &ad;
     ad.enabled = 1;
     ad.id = 0;
-    opts.emulate_pids_all = 1;
+    ad.emulate_pids_all = 1;
 
     int id = pmt_add(0, 100, 1000);
     ASSERT(id >= 0, "could not create the PMT");

@@ -1480,7 +1480,7 @@ void emulate_add_all_pids(adapter *ad) {
     SPid *p_all = find_pid(ad->id, 8192);
     int i, j;
 
-    if (!opts.emulate_pids_all)
+    if (!ad->emulate_pids_all)
         return;
 
     if (!p_all)
@@ -1622,7 +1622,7 @@ int pmt_process_stream(adapter *ad) {
         if (p && (p->filter != -1)) {
             process_filters(ad, b, p);
         }
-        if (opts.emulate_pids_all && pid == 0) {
+        if (ad->emulate_pids_all && pid == 0) {
             p = find_pid(ad->id, 8192);
             if (p)
                 process_filters(ad, b, p);
@@ -2003,7 +2003,7 @@ int process_cat(int, unsigned char *b, int len, void *opaque) {
     if (!ad->enabled)
         return 0;
     std::vector<int> emm_pids;
-    if (opts.emulate_pids_all)
+    if (ad->emulate_pids_all)
         emm_pids = cat_emm_pids(ad->cat);
     int changed = store_cat(ad->cat, b, len);
     if (changed < 0)
@@ -2014,7 +2014,7 @@ int process_cat(int, unsigned char *b, int len, void *opaque) {
         for (const auto &e : ad->cat.entries)
             LOG("CAT AD %d: CAID %04X EMM pid %d", ad->id, e.caid, e.pid);
         // pids=all emulation passes the EMM pids too
-        if (opts.emulate_pids_all && cat_emm_pids(ad->cat) != emm_pids)
+        if (ad->emulate_pids_all && cat_emm_pids(ad->cat) != emm_pids)
             update_pids(ad->id);
     }
 #ifndef DISABLE_TABLES
