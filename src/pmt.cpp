@@ -1464,6 +1464,16 @@ void mark_pids_null(adapter *ad) {
     }
 }
 
+// The EMM pids of a CAT, each once
+static std::vector<int> cat_emm_pids(const SCat &cat) {
+    std::vector<int> pids;
+    for (const auto &e : cat.entries)
+        if (valid_emm_pid(e.pid) &&
+            std::ranges::find(pids, e.pid) == pids.end())
+            pids.push_back(e.pid);
+    return pids;
+}
+
 #define MAKE_KEY(pid, sid) (((pid) << 8) | (sid))
 void emulate_add_all_pids(adapter *ad) {
     std::unordered_set<int> pids;
@@ -1483,6 +1493,7 @@ void emulate_add_all_pids(adapter *ad) {
             for (auto &sid : ad->pids[i].sid)
                 pids.insert(MAKE_KEY(ad->pids[i].pid, sid));
         }
+    std::vector<int> emm_pids = cat_emm_pids(ad->cat);
     for (auto &sid : p_all->sid) {
         for (j = 0; j < ad->active_pmts; j++) {
             SPMT *pmt = get_pmt(ad->active_pmt[j]);
@@ -1508,6 +1519,15 @@ void emulate_add_all_pids(adapter *ad) {
                     __FUNCTION__, ecm_pid, sid);
                 mark_pid_add(sid, ad->id, ecm_pid);
             }
+        }
+
+        // The EMMs listed in the CAT, for the same clients
+        for (int emm_pid : emm_pids) {
+            if (pids.count(MAKE_KEY(emm_pid, sid)))
+                continue;
+            LOG("%s: adding EMM pid %d sid %d to emulate all pids",
+                __FUNCTION__, emm_pid, sid);
+            mark_pid_add(sid, ad->id, emm_pid);
         }
 
         for (auto fpid : EMU_PIDS_ALL_ENFORCED_PIDS_LIST) {
@@ -1982,6 +2002,9 @@ int process_cat(int, unsigned char *b, int len, void *opaque) {
     adapter *ad = (adapter *)opaque;
     if (!ad->enabled)
         return 0;
+    std::vector<int> emm_pids;
+    if (opts.emulate_pids_all)
+        emm_pids = cat_emm_pids(ad->cat);
     int changed = store_cat(ad->cat, b, len);
     if (changed < 0)
         return 0;
@@ -1990,6 +2013,9 @@ int process_cat(int, unsigned char *b, int len, void *opaque) {
             ad->cat.entries.size());
         for (const auto &e : ad->cat.entries)
             LOG("CAT AD %d: CAID %04X EMM pid %d", ad->id, e.caid, e.pid);
+        // pids=all emulation passes the EMM pids too
+        if (opts.emulate_pids_all && cat_emm_pids(ad->cat) != emm_pids)
+            update_pids(ad->id);
     }
 #ifndef DISABLE_TABLES
     tables_ca_cat(ad);

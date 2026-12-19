@@ -581,6 +581,48 @@ int test_process_cat_store() {
     return 0;
 }
 
+// pids=all emulation passes the EMM pids of the CAT as well.
+int test_emulate_add_emm_pids() {
+    adapter ad = {};
+    ad.enabled = 1;
+    ad.pat_filter = ad.sdt_filter = ad.cat_filter = -1;
+    a[0] = &ad;
+    opts.emulate_pids_all = 1;
+    mark_pid_add(0, ad.id, 8192);
+    mark_pid_add(1, ad.id, 8192);
+
+    uint8_t cat[64];
+    int caids[] = {0x0664, 0x1830, 0x1833, 0x0b00};
+    // 1542 is shared by two CAIDs, 31 is reserved and not an EMM pid
+    int pids[] = {1541, 1542, 1542, 31};
+    int len = build_cat(cat, 3, caids, pids, 4);
+    process_cat(0, cat, len, &ad);
+    for (int pid : {1541, 1542}) {
+        SPid *p = find_pid(ad.id, pid);
+        ASSERT(p, "the CAT did not add the EMM pid");
+        ASSERT(p->sid.count(0) && p->sid.count(1),
+               "the EMM pid should go to both streams");
+    }
+    ASSERT(!find_pid(ad.id, 31), "reserved pid 31 added as EMM pid");
+
+    // A new CAT version brings its EMM pid
+    int caids2[] = {0x0664};
+    int pids2[] = {1600};
+    len = build_cat(cat, 4, caids2, pids2, 1);
+    process_cat(0, cat, len, &ad);
+    ASSERT(find_pid(ad.id, 1600), "the EMM pid of the new CAT is missing");
+
+    // Without emulation the CAT adds nothing
+    opts.emulate_pids_all = 0;
+    int pids3[] = {1700};
+    len = build_cat(cat, 5, caids2, pids3, 1);
+    process_cat(0, cat, len, &ad);
+    ASSERT(!find_pid(ad.id, 1700), "an EMM pid was added without -k");
+
+    a[0] = nullptr;
+    return 0;
+}
+
 #define PAT_TSID 40901
 #define SID_KEPT 100
 #define PID_KEPT 1000
@@ -4063,6 +4105,8 @@ int main() {
               "testing assemble_packet with multiple packets");
     TEST_FUNC(test_emulate_add_all_pids(),
               "testing test_emulate_add_all_pids failed")
+    TEST_FUNC(test_emulate_add_emm_pids(),
+              "testing the CAT EMM pids for pids=all emulation")
     TEST_FUNC(test_parse_cat(), "testing the CAT descriptor parser")
     TEST_FUNC(test_process_cat_store(),
               "testing that the CAT filter keeps the CAT for the CAs")
