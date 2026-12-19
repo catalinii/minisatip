@@ -7,7 +7,20 @@
 #include <atomic>
 #include <string>
 #include <unordered_set>
+#include <vector>
 typedef struct ca_device ca_device_t;
+
+// A CA descriptor of a CAT: pos counts every descriptor, offset is from b[0]
+typedef struct struct_cat_entry {
+    int pos, caid, pid, offset, len;
+} SCatEntry;
+
+// The last CAT section of an adapter; ver is -1 until one arrives
+struct SCat {
+    int ver = -1;
+    std::vector<uint8_t> section;
+    std::vector<SCatEntry> entries;
+};
 
 #define MAX_ADAPTERS 100
 #define MAX_SOURCES 64
@@ -155,13 +168,15 @@ struct struct_adapter {
     char thread_name[5];
     char null_packets;
     int drop_encrypted;
+    char emulate_pids_all; // -k for local tuners, ~ for a SAT>IP server
     char failed_adapter; // failed adapters will not be closed due to timeout
                          // nor chosen in get_free_adapters
 #ifndef DISABLE_PMT
-    int transponder_id, pat_ver, pat_filter, sdt_filter;
+    int transponder_id, pat_ver, pat_filter, sdt_filter, cat_filter;
     // keeps the PMTs that are present in the PAT
     int active_pmt[MAX_PMT_FOR_ADAPTER];
     int active_pmts;
+    SCat cat; // kept by process_cat() under the adapter lock
 #endif
 
     int (*set_pid)(adapter *ad, int i_pid);

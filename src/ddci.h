@@ -77,7 +77,6 @@ typedef struct ddci_mapping_table {
     int ddci;
     bool rewrite;
     std::unordered_set<int> pmt;
-    int filter_id = -1;
     int pid_added = -1;
 } ddci_mapping_table_t;
 
@@ -172,7 +171,8 @@ int add_pid_mapping_table(int ad, int pid, int pmt, ddci_device_t *d,
 int push_ts_to_adapter(ddci_device_t *d, adapter *ad, uint16_t *mapping);
 void set_pid_ts(unsigned char *b, int pid);
 int ddci_process_ts(adapter *ad, ddci_device_t *d);
-int ddci_process_cat(int filter, unsigned char *b, int len, void *opaque);
+int ddci_process_cat(ddci_device_t *d, int aid, const SCat &cat);
+int ddci_cat(adapter *ad);
 // Builds the CAT the CAM gets from cat_desc; returns its length.
 int ddci_create_cat(ddci_device_t *d, uint8_t *b);
 int ddci_create_pat(ddci_device_t *d, uint8_t *b);
