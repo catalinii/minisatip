@@ -1724,15 +1724,21 @@ int dvb_demux_del_filters(adapter *ad, int fd, int pid) {
 
     int remaining = --ad->active_demux_pids;
     if (remaining == 0 || (remaining == 1 && ad->demux_pes_deferred)) {
-        // Best effort: the pid is already removed, so a stop error must not
-        // fail the removal; the next pid re-arms the demux.
-        if (ioctl(fd, DMX_STOP, NULL) < 0)
+        bool stopped = ioctl(fd, DMX_STOP, NULL) >= 0;
+        if (!stopped)
             LOG("DMX_STOP failed on PID %d FD %d: error %d %s", pid, fd, errno,
                 strerror(errno));
-        ad->active_demux_pids = 0;
-        ad->demux_pes_pid = -1;
-        ad->demux_pes_deferred = false;
-        LOG("stopped filters on fd %d", fd);
+        // Keep deferred state on stop failure so later adds use DMX_ADD_PID
+        // and the next drain retries DMX_STOP.
+        if (stopped || !ad->demux_pes_deferred) {
+            ad->active_demux_pids = 0;
+            ad->demux_pes_pid = -1;
+            ad->demux_pes_deferred = false;
+            if (stopped)
+                LOG("stopped filters on fd %d", fd);
+        } else {
+            ad->active_demux_pids = 1;
+        }
     }
 
     LOG("clearing demux filter on PID %d FD %d, active_pids %d [%jd ms]", pid,
@@ -1863,6 +1869,9 @@ int dvb_is_psi(adapter *ad, int pid) {
 }
 
 int dvb_set_psi_pes_filter(adapter *ad, int i_pid) {
+    if (opts.use_demux_device == USE_PES_FILTERS_AND_DEMUX &&
+        ad->demux_pes_deferred && i_pid == ad->demux_pes_pid)
+        return dvb_demux_set_pid(ad, i_pid);
     if (dvb_is_psi(ad, i_pid))
         return dvb_set_psi_filter(ad, i_pid);
     else if (opts.use_demux_device == USE_PES_FILTERS_AND_DVR)
