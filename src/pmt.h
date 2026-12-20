@@ -266,7 +266,7 @@ int set_filter_mask(int id, uint8_t *filter, uint8_t *mask);
 int set_filter_flags(int id, int flags);
 int set_filter_opaque(int id, void *opaque);
 int get_pid_filter(int aid, int pid);
-bool pmt_is_ecm_pid(int aid, int pid);
+bool pmt_is_ecm_pid(adapter *ad, int pid);
 int assemble_packet(SFilter *f, uint8_t *b);
 void disable_cw(int pmt_id);
 void expire_cw_for_pmt(int pmt_id, int parity, int64_t min_expiry);

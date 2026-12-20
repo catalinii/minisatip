@@ -379,11 +379,16 @@ int get_pid_filter(int aid, int pid) {
     return -1;
 }
 
-bool pmt_is_ecm_pid(int aid, int pid) {
-    for (SPMT *pmt : pmts) {
-        if (pmt->adapter != aid || pmt->state == PMT_CACHED)
+bool pmt_is_ecm_pid(adapter *ad, int pid) {
+    if (!ad)
+        return false;
+    for (int i = 0; i < ad->active_pmts; i++) {
+        SPMT *pmt = get_pmt(ad->active_pmt[i]);
+        if (!pmt)
             continue;
         std::lock_guard<SMutex> lock(pmt->mutex);
+        if (pmt->adapter != ad->id || pmt->state == PMT_CACHED)
+            continue;
         for (int k = 0; k < pmt->caids; k++)
             if (pmt->ca[k] && pmt->ca[k]->pid == pid)
                 return true;

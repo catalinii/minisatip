@@ -42,6 +42,7 @@ extern int dvb_is_psi(adapter *ad, int pid);
 extern int dvb_set_psi_pes_filter(adapter *ad, int i_pid);
 #ifndef DISABLE_PMT
 extern int pmt_del(int id);
+extern void pmt_add_active_pmt(adapter *ad, int pmt_id);
 extern void pmt_add_caid(SPMT *pmt, int caid, int capid, uint8_t *data,
                          int len);
 #endif
@@ -865,6 +866,9 @@ int test_dvb_is_psi_ecm_pid() {
     SPMT *pmt = get_pmt(pmt_id);
     ASSERT(pmt != NULL, "get_pmt failed");
     pmt_add_caid(pmt, 0x0650, 122, nullptr, 0);
+    // Removed slots are left as -1 in active_pmt by cache_pmt_for_adapter().
+    ad.active_pmt[ad.active_pmts++] = -1;
+    pmt_add_active_pmt(&ad, pmt_id);
 
     ASSERT_EQUAL(dvb_is_psi(&ad, 122), 1, "active PMT ECM pid is PSI");
     ASSERT_EQUAL(dvb_is_psi(&other, 122), 0,
@@ -872,6 +876,11 @@ int test_dvb_is_psi_ecm_pid() {
 
     pmt->state = PMT_CACHED;
     ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0, "cached PMT ECM pid is not PSI");
+
+    pmt->state = PMT_STOPPED;
+    pmt->adapter = other.id;
+    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0,
+                 "PMT owned by another adapter is not PSI");
 
     pmt_del(pmt_id);
     return 0;
