@@ -22,11 +22,16 @@
 #include "utils.h"
 #include "utils/logging/logging.h"
 
+#include <atomic>
 #include <stdlib.h>
 #include <string.h>
 
 #define min(a, b) (a < b) ? a : b
 #define LEN_SIZE 4
+
+static std::atomic<uint64_t> fifo_memory; // all FIFO buffers
+
+uint64_t get_allocated_memory() { return fifo_memory; }
 
 int _create_fifo(SFIFO *f, size_t no, const char *file, int line) {
     if (f->size > 0)
@@ -39,6 +44,7 @@ int _create_fifo(SFIFO *f, size_t no, const char *file, int line) {
         LOG_AND_RETURN(1, "Could not allocate FIFO %zu", no);
     }
     f->size = no;
+    fifo_memory += no;
     return 0;
 }
 
@@ -46,6 +52,7 @@ void free_fifo(SFIFO *f) {
     if (f->size <= 0)
         return;
 
+    fifo_memory -= f->size;
     free(f->data);
     memset(f, 0, sizeof(SFIFO));
     return;

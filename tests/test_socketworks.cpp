@@ -628,6 +628,37 @@ int test_flush_socket_deleted() {
     return 0;
 }
 
+// The memory of the BW log counts every FIFO, socket fifos included.
+int test_fifo_memory_counted() {
+    int sp[2];
+    ASSERT(socketpair(AF_UNIX, SOCK_STREAM, 0, sp) == 0, "socketpair failed");
+    int sock_id = sockets_add(sp[0], NULL, -1, TYPE_TCP, NULL, NULL, NULL);
+    ASSERT(sock_id >= 0, "sockets_add failed");
+    sockets *ss = get_sockets(sock_id);
+    ASSERT(ss, "get_sockets failed");
+    uint64_t before = get_allocated_memory();
+    SFIFO plain{};
+    create_fifo(&plain, 100);
+    ASSERT_EQUAL(get_allocated_memory() - before, uint64_t{100},
+                 "a plain FIFO is not counted");
+    free_fifo(&plain);
+    ASSERT_EQUAL(get_allocated_memory(), before, "a freed FIFO still counts");
+
+    int saved = opts.max_sbuf;
+    opts.max_sbuf = 1;
+    char data[16] = {};
+    struct iovec iov{data, sizeof(data)};
+    copy_iovec_to_fifo(&ss->fifo, 0, &iov, 1);
+    copy_iovec_to_fifo(&ss->fifo, 0, &iov, 1);
+    opts.max_sbuf = saved;
+    ASSERT_EQUAL(get_allocated_memory() - before, uint64_t{1048576},
+                 "the fifo is not counted once");
+    sockets_del(sock_id);
+    ASSERT_EQUAL(get_allocated_memory(), before, "a deleted fifo still counts");
+    close(sp[1]);
+    return 0;
+}
+
 int main() {
     opts.log = 1; // LOG_UTILS | LOG_SOCKET;
     strcpy(thread_info[thread_index].thread_name, "test_socketworks");
@@ -661,6 +692,8 @@ int main() {
               "testing sockets destructor closes and frees");
     TEST_FUNC(test_flush_socket_deleted(),
               "testing flush of a socket deleted since");
+    TEST_FUNC(test_fifo_memory_counted(),
+              "testing the FIFO memory counts every FIFO");
     fflush(stdout);
     free_all_adapters();
     return 0;

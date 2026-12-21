@@ -132,7 +132,7 @@ void sockets_force_close(int id);
 void sockets_set_master(int slave, int master);
 int copy_iovec_to_fifo(SFIFO *fifo, size_t offset, struct iovec *iov,
                        int iovcnt);
-uint64_t get_allocated_memory();
+size_t queued_bytes(sockets *s); // fifo fill level, under the socket lock
 void sockets_set_flush_enqued_data(int id);
 int sockets_set_handle(int sock_id, int new_handle);
 void sockets_set_close_handle(int id, bool close_handle);
