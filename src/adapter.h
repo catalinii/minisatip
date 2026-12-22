@@ -146,6 +146,8 @@ struct struct_adapter {
     int threshold;
     int active_pids, max_active_pids, max_pids;
     int active_demux_pids;
+    int demux_pes_pid = -1;
+    bool demux_pes_deferred = false;
     int is_t2mi;
     int64_t tune_time;
     int lock_retries;        // switch resends in the current no-lock period

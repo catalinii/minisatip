@@ -920,6 +920,8 @@ int dvb_open_device(adapter *ad) {
     // Fresh demux fd carries no PES filter: drop any counter left over from
     // a previous session, so the first demux pid uses DMX_SET_PES_FILTER.
     ad->active_demux_pids = 0;
+    ad->demux_pes_pid = -1;
+    ad->demux_pes_deferred = false;
     LOG("opened DVB adapter %d fe:%d dvr:%d", ad->id, ad->fe, ad->dvr);
     if (ioctl(ad->dvr, DMX_SET_BUFFER_SIZE, opts.dvr_buffer) < 0)
         LOG("couldn't set DVR buffer size error %d: %s", errno, strerror(errno))
@@ -1645,11 +1647,21 @@ int dvb_demux_set_pid(adapter *ad, int i_pid) {
         LOG_AND_RETURN(-1, "pid %d > 8192 for adapter %d", i_pid, ad->id);
     uint16_t p = static_cast<uint16_t>(i_pid);
 
+    if (ad->demux_pes_deferred && i_pid == ad->demux_pes_pid) {
+        ad->demux_pes_deferred = false;
+        LOG("AD %d [demux %d %d], reclaiming deferred PES filter PID %d for "
+            "fd %d",
+            ad->id, ad->pa, ad->fn, i_pid, fd);
+        return fd;
+    }
+
     if (ad->active_demux_pids++ == 0) {
         if (dvb_demux_set_pes_filter(ad, fd, p)) {
             ad->active_demux_pids--;
             return -1;
         }
+        ad->demux_pes_pid = p;
+        ad->demux_pes_deferred = false;
         LOG("AD %d [dvr %d %d], setting filter on PID %d for fd %d, active "
             "pids %d",
             ad->id, ad->pa, ad->fn, i_pid, fd, ad->active_pids);
@@ -1668,6 +1680,8 @@ int dvb_demux_set_pid(adapter *ad, int i_pid) {
                 "filter on PID %d for fd %d",
                 ad->id, ad->pa, ad->fn, i_pid, fd);
             ad->active_demux_pids = 1;
+            ad->demux_pes_pid = p;
+            ad->demux_pes_deferred = false;
             return fd;
         }
         ad->active_demux_pids--;
@@ -1687,6 +1701,16 @@ int dvb_demux_del_filters(adapter *ad, int fd, int pid) {
     if (pid > 8192)
         LOG_AND_RETURN(-1, "pid %d > 8192 for adapter %d", pid, ad->id);
 
+    // Broadcom drivers stall the recpump if the primary PES PID is removed
+    // while other PIDs remain; defer removal until the demux stops.
+    if (pid == ad->demux_pes_pid && ad->active_demux_pids > 1) {
+        ad->demux_pes_deferred = true;
+        LOG("deferring removal of primary demux PID %d on FD %d, active_pids "
+            "%d",
+            pid, fd, ad->active_demux_pids);
+        return 0;
+    }
+
     uint16_t p = static_cast<uint16_t>(pid);
     int rv = 0;
     if (ioctl(fd, DMX_REMOVE_PID, &p) < 0) {
@@ -1695,13 +1719,28 @@ int dvb_demux_del_filters(adapter *ad, int fd, int pid) {
         rv = -1;
     }
 
-    if (!--ad->active_demux_pids) {
-        // Best effort: the pid is already removed, so a stop error must not
-        // fail the removal; the next pid re-arms the demux.
-        if (ioctl(fd, DMX_STOP, NULL) < 0)
+    if (rv == 0 && pid == ad->demux_pes_pid) {
+        ad->demux_pes_pid = -1;
+        ad->demux_pes_deferred = false;
+    }
+
+    int remaining = --ad->active_demux_pids;
+    if (remaining == 0 || (remaining == 1 && ad->demux_pes_deferred)) {
+        bool stopped = ioctl(fd, DMX_STOP, NULL) >= 0;
+        if (!stopped)
             LOG("DMX_STOP failed on PID %d FD %d: error %d %s", pid, fd, errno,
                 strerror(errno));
-        LOG("stopped filters on fd %d", fd);
+        // Keep deferred state on stop failure so later adds use DMX_ADD_PID
+        // and the next drain retries DMX_STOP.
+        if (stopped || !ad->demux_pes_deferred) {
+            ad->active_demux_pids = 0;
+            ad->demux_pes_pid = -1;
+            ad->demux_pes_deferred = false;
+            if (stopped)
+                LOG("stopped filters on fd %d", fd);
+        } else {
+            ad->active_demux_pids = 1;
+        }
     }
 
     LOG("clearing demux filter on PID %d FD %d, active_pids %d [%jd ms]", pid,
@@ -1832,6 +1871,9 @@ int dvb_is_psi(adapter *ad, int pid) {
 }
 
 int dvb_set_psi_pes_filter(adapter *ad, int i_pid) {
+    if (opts.use_demux_device == USE_PES_FILTERS_AND_DEMUX &&
+        ad->demux_pes_deferred && i_pid == ad->demux_pes_pid)
+        return dvb_demux_set_pid(ad, i_pid);
     if (dvb_is_psi(ad, i_pid))
         return dvb_set_psi_filter(ad, i_pid);
     else if (opts.use_demux_device == USE_PES_FILTERS_AND_DVR)
