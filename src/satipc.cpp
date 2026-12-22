@@ -2039,7 +2039,7 @@ std::string satipc_name(int aid, int) {
         return "";
 
     std::ostringstream ss;
-    ss << sip->sip << " @ " << str_transport_type[sip->transport_type];
+    ss << sip->sip << ":" << sip->sport << " @ " << str_transport_type[sip->transport_type];
     return ss.str();
 }
 
@@ -2114,6 +2114,8 @@ int add_satip_server(char *host, int port, int fe, uint8_t delsys,
 
     if (i + 1 > a_count)
         a_count = i + 1; // update adapter counter
+
+    ad->adapter_name = ad->name(i, ad->fe);
 
     LOG("AD%d: Satip device %s port %d delsys %d: %s %s, fe %d, total "
         "number "
