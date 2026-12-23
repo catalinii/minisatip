@@ -2009,8 +2009,31 @@ std::string satipc_name(int aid, int) {
     if (!sip)
         return "";
 
+    std::string delsys;
+    switch (sip->main_sys) {
+    case SYS_DVBS2:
+        delsys = "s2: ";
+        break;
+    case SYS_DVBS:
+        delsys = "s: ";
+        break;
+    case SYS_DVBT2:
+        delsys = "t2: ";
+        break;
+    case SYS_DVBT:
+        delsys = "t: ";
+        break;
+    case SYS_DVBC2:
+        delsys = "c2: ";
+        break;
+    case SYS_DVBC_ANNEX_A:
+        delsys = "c: ";
+        break;
+    default:
+        delsys = "@";
+    }
     std::ostringstream ss;
-    ss << sip->sip << ":" << sip->sport << " @ "
+    ss << delsys << sip->sip << ":" << sip->sport << " @ "
        << str_transport_type[sip->transport_type];
     return ss.str();
 }
@@ -2077,6 +2100,7 @@ int add_satip_server(char *host, int port, int fe, uint8_t delsys,
         ad->sys[1] = SYS_DVBT;
     if (ad->sys[0] == SYS_DVBC2)
         ad->sys[1] = SYS_DVBC_ANNEX_A;
+    sip->main_sys = ad->sys[0];
     sip->addpids = 1;
     sip->setup_pids = 0;
     sip->tcp_size = 0;

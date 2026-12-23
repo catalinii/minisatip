@@ -421,9 +421,9 @@
 				var ad_sys = state['ad_sys'][i];
 
 				if (ad_enabled)
-					myTable += "<td class='dt-right enabled'>" + getAdapterIcon(ad_type, ad_allsys, ad_sys, sys);
+					myTable += "<td class='dt-right enabled'>" + getAdapterIcon(ad_type, ad_allsys, ad_sys, sys) + "<br />";
 				else
-					myTable += "<td class='dt-right disabled'>" + state['ad_allsys'][i];
+					myTable += "<td class='dt-right disabled'>" + state['ad_allsys'][i] + "<br />";
 
 				// Adapter name
 				if (state['ad_adapter_names'][i] !== "") {
