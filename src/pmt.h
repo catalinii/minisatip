@@ -204,7 +204,6 @@ typedef struct struct_filter {
     int len;
     std::atomic<int> mask_len{0};
     int pos;
-    bool match;
     filter_function callback;
     unsigned char filter[FILTER_SIZE];
     unsigned char mask[FILTER_SIZE];

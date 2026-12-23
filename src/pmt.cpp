@@ -489,47 +489,126 @@ int match_filter(SFilter *f, unsigned char *b) {
     return match;
 }
 
+// A section of a FILTER_CRC filter has to end in a valid CRC
+static bool section_crc_ok(SFilter *f, int len) {
+    if (!(f->flags & FILTER_CRC))
+        return true;
+    uint8_t *b = f->data;
+    if (len < 4 || len > FILTER_PACKET_SIZE)
+        LOG_AND_RETURN(false,
+                       "CRC check: flags %d len %d not valid for pid %d "
+                       "[%02X %02X %02X %02X %02X %02X]",
+                       f->flags.load(), len, f->pid, b[0], b[1], b[2], b[3],
+                       b[4], b[5]);
+    uint32_t crc = crc_32(b, len - 4), current_crc;
+    copy32r(current_crc, b, len - 4);
+    if (crc != current_crc) {
+        LOG("pid %d (%04X) CRC failed %08X != %08X len %d", f->pid, f->pid, crc,
+            current_crc, len);
+        hexdump("packet failed CRC ", b, len);
+        return false;
+    }
+    return true;
+}
+
+// Adds PSI bytes to the filter's section and returns how many it took; the
+// section is complete once pos reaches len
+static int add_section_bytes(SFilter *f, const uint8_t *d, int n) {
+    int used = 0;
+    if (f->pos < 3) { // the header with the section length
+        used = std::min(3 - f->pos, n);
+        memcpy(f->data + f->pos, d, static_cast<size_t>(used));
+        f->pos += used;
+        if (f->pos < 3)
+            return used;
+        f->len = (((f->data[1] & 0x0F) << 8) | f->data[2]) + 3;
+        if (f->len > FILTER_PACKET_SIZE) {
+            LOG("pid %d: section of %d bytes is too long", f->pid, f->len);
+            reset_filter_data(f);
+            return n;
+        }
+    }
+    int take = std::min(f->len - f->pos, n - used);
+    memcpy(f->data + f->pos, d + used, static_cast<size_t>(take));
+    f->pos += take;
+    return used + take;
+}
+
+static bool section_complete(const SFilter *f) {
+    return f->len > 0 && f->pos == f->len;
+}
+
+// Hands a complete section to the callback if it matches the filter
+static void dispatch_section(SFilter *f) {
+    if (match_filter(f, f->data) && section_crc_ok(f, f->len))
+        f->callback(f->id, f->data, f->len, f->opaque);
+    reset_filter_data(f);
+}
+
+// A PSI packet may end the running section before the pointer target and
+// start several new ones after it (H.222.0 2.4.4.2, Annex C.4)
+static void process_sections(SFilter *f, uint8_t *b) {
+    int pid = f->pid, pos = get_adaptation_len(b);
+    bool unit_start = b[1] & 0x40;
+    if (pos >= DVB_FRAME)
+        return;
+    int next = unit_start ? pos + 1 + b[pos] : DVB_FRAME;
+    if (next > DVB_FRAME) {
+        reset_filter_data(f);
+        return;
+    }
+    pos += unit_start;
+    if (f->pos > 0) {
+        add_section_bytes(f, b + pos, next - pos);
+        if (section_complete(f)) {
+            dispatch_section(f);
+            if (!f->enabled || f->pid != pid) // the callback dropped it
+                return;
+        }
+    }
+    if (!unit_start)
+        return;
+    reset_filter_data(f); // a section cut short is lost
+    for (pos = next; pos < DVB_FRAME && b[pos] != 0xFF;) {
+        pos += add_section_bytes(f, b + pos, DVB_FRAME - pos);
+        if (!section_complete(f))
+            break; // goes on in the next packet
+        dispatch_section(f);
+        if (!f->enabled || f->pid != pid)
+            return;
+    }
+}
+
 void process_filter(SFilter *f, unsigned char *b) {
     int match = 0;
     if (!f || !f->enabled) {
         LOGM("%s: filter %d not enabled", __FUNCTION__, f->id);
         return;
     }
-
-    if ((b[1] & 0x40)) {
-        if (!(f->flags & FILTER_EMM))
-            match = match_filter(f, b + 5);
-        DEBUGM("matching pid %d, filter %d, match %d, flags %d, isEMM %d",
-               f->pid, f->id, match, f->flags.load(),
-               (f->flags & FILTER_EMM) > 0);
-        f->match = match;
+    if (!(f->flags & FILTER_EMM)) {
+        process_sections(f, b);
+        return;
     }
-    if (f->match || (f->flags & FILTER_EMM)) {
-        int len = assemble_packet(f, b);
-        DEBUGM("assemble_packet returned %d for pid %d", len, f->pid);
-        if (!len) {
-            return;
-        }
-        if (!(f->flags & FILTER_EMM))
-            f->callback(f->id, f->data, len, f->opaque);
-        else {
-            int i = 0, cl;
-            unsigned char *data = f->data;
-            while (i < len) {
-                if (data[i] < 0x80 || data[i] > 0x8F)
-                    break;
-                cl = (data[i + 1] & 0xF) * 256 + data[i + 2];
-                match = match_filter(f, data + i);
 
-                DEBUGM("EMM: match %d id: %d len: %d: %02X %02X %02X %02X %02X",
-                       match, f->id, cl + 3, data[i], data[i + 1], data[i + 2],
-                       data[i + 3], data[i + 4]);
+    int len = assemble_packet(f, b);
+    DEBUGM("assemble_packet returned %d for pid %d", len, f->pid);
+    if (!len)
+        return;
+    int i = 0, cl;
+    unsigned char *data = f->data;
+    while (i < len) {
+        if (data[i] < 0x80 || data[i] > 0x8F)
+            break;
+        cl = (data[i + 1] & 0xF) * 256 + data[i + 2];
+        match = match_filter(f, data + i);
 
-                if (match)
-                    f->callback(f->id, data + i, cl + 3, f->opaque);
-                i += cl + 3;
-            }
-        }
+        DEBUGM("EMM: match %d id: %d len: %d: %02X %02X %02X %02X %02X", match,
+               f->id, cl + 3, data[i], data[i + 1], data[i + 2], data[i + 3],
+               data[i + 4]);
+
+        if (match)
+            f->callback(f->id, data + i, cl + 3, f->opaque);
+        i += cl + 3;
     }
 }
 void process_filters(adapter *ad, unsigned char *b, SPid *p) {
@@ -1916,60 +1995,26 @@ int assemble_emm(SFilter *f, uint8_t *b) {
     return len;
 }
 
+// The section that b completes; process_filter() also takes the ones after it
 int assemble_normal(SFilter *f, uint8_t *b) {
-    int pid = PID_FROM_TS(b);
-    int start = get_adaptation_len(b);
-    if ((b[1] & 0x40) == 0x40) {
+    int pos = get_adaptation_len(b);
+    if (b[1] & 0x40) {
         reset_filter_data(f);
-        start += 1; // advance over the first 0
-    }
-    int left = 188 - start;
-    if ((f->pos + left > FILTER_PACKET_SIZE) || (left < 4))
-        LOG_AND_RETURN(0,
-                       "assemble_packet: len %d not valid for pid %d [%02X "
-                       "%02X %02X %02X %02X %02X]",
-                       f->pos, pid, b[0], b[1], b[2], b[3], b[4], b[5]);
-
-    memcpy(f->data + f->pos, b + start, static_cast<size_t>(left));
-    f->pos += left;
-
-    f->len = ((f->data[1] & 0xF) << 8) + f->data[2];
-    f->len += 3;
-
-    if (f->pos < f->len)
+        if (pos < DVB_FRAME)
+            pos += 1 + b[pos]; // the pointer field
+    } else if (f->pos == 0)
         return 0;
-    return f->len;
+    if (pos >= DVB_FRAME)
+        return 0;
+    add_section_bytes(f, b + pos, DVB_FRAME - pos);
+    return section_complete(f) ? f->len : 0;
 }
 
 int assemble_packet(SFilter *f, uint8_t *b) {
-    int len = 0, pid;
-    uint32_t crc;
-
-    pid = PID_FROM_TS(b);
-    if (f->flags & FILTER_EMM)
-        len = assemble_emm(f, b);
-    else
-        len = assemble_normal(f, b);
-
-    b = f->data;
-    if ((len > 0) && (f->flags & FILTER_CRC)) // check the crc for tables
-    {
-        uint32_t current_crc;
-        if (len < 4 || len > FILTER_PACKET_SIZE)
-            LOG_AND_RETURN(
-                0,
-                "assemble_packet: CRC check: flags %d len %d not valid "
-                "for pid %d [%02X %02X %02X %02X %02X %02X]",
-                f->flags.load(), len, pid, b[0], b[1], b[2], b[3], b[4], b[5]);
-        crc = crc_32(b, len - 4);
-        copy32r(current_crc, b, len - 4);
-        if (crc != current_crc) {
-            LOG("pid %d (%04X) CRC failed %08X != %08X len %d", pid, pid, crc,
-                current_crc, len);
-            hexdump("packet failed CRC ", b, len);
-            return 0;
-        }
-    }
+    int len =
+        (f->flags & FILTER_EMM) ? assemble_emm(f, b) : assemble_normal(f, b);
+    if (len > 0 && !section_crc_ok(f, len))
+        return 0;
     return len;
 }
 

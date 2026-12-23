@@ -523,6 +523,7 @@ static int build_cat(uint8_t *b, int version, const int *caids, const int *pids,
 }
 
 void clear_pmt_for_adapter(int aid);
+int pmt_process_stream(adapter *ad);
 int sync_pids(int sid, int aid, transponder *tp);
 static int ca_cat_calls;
 static int count_ca_cat(adapter *) {
@@ -842,6 +843,81 @@ int test_emm_pid_explicit_request() {
     process_cat(0, cat, build_cat(cat, 4, caids, new_pid, 1), &ad);
     ASSERT(!has_sid(&ad, 1541, 0), "delpids left the pid requested");
 
+    opts.emulate_pids_all = 0;
+    a[0] = nullptr;
+    return 0;
+}
+
+static int cat_crc(uint8_t *b, int len) {
+    copy32(b, len - 4, crc_32(b, len - 4));
+    return len;
+}
+
+// A TS packet of pid 1 with PSI bytes, stuffed with 0xFF
+static void cat_packet(uint8_t *ts, bool unit_start, int cc, const uint8_t *d,
+                       int n) {
+    memset(ts, 0xFF, DVB_FRAME);
+    ts[0] = 0x47;
+    ts[1] = unit_start ? 0x40 : 0x00;
+    ts[2] = 0x01;
+    ts[3] = static_cast<uint8_t>(0x10 | (cc & 0x0F));
+    memcpy(ts + 4, d, static_cast<size_t>(n));
+}
+
+// Sections back to back in one packet and one that ends before the pointer
+// target of the next packet all reach the CAT (H.222.0 Annex C.4).
+int test_cat_sections_in_packets() {
+    adapter ad = {};
+    ad.enabled = 1;
+    ad.pat_filter = ad.sdt_filter = ad.cat_filter = -1;
+    a[0] = &ad;
+    opts.emulate_pids_all = 1;
+    mark_pid_add(0, ad.id, 8192);
+    mark_pid_add(0, ad.id, 1);
+    update_cat_filter(&ad);
+    ASSERT(ad.cat_filter >= 0, "no CAT filter");
+    uint8_t buf[2 * DVB_FRAME], psi[DVB_FRAME], sec[256];
+    ad.buf = buf;
+    int caids[35], pids[35];
+    std::ranges::fill(caids, 0x0664);
+    for (int i = 0; i < 35; i++)
+        pids[i] = 1800 + i;
+    int old_pid[] = {1541}, pid0[] = {1600}, pid1[] = {1700}, last[] = {1900};
+
+    psi[0] = 0; // pointer field
+    int n = 1 + cat_crc(psi + 1, build_cat(psi + 1, 1, caids, old_pid, 1));
+    cat_packet(buf, true, 0, psi, n);
+    ad.rlen = DVB_FRAME;
+    pmt_process_stream(&ad);
+    ASSERT(has_sid(&ad, 1541, 0), "the CAT in one packet was not read");
+
+    n = 1 + cat_crc(psi + 1, build_cat(psi + 1, 2, caids, pid0, 1, 0, 1));
+    n += cat_crc(psi + n, build_cat(psi + n, 2, caids, pid1, 1, 1, 1));
+    cat_packet(buf, true, 1, psi, n);
+    pmt_process_stream(&ad);
+    ASSERT(has_sid(&ad, 1600, 0) && has_sid(&ad, 1700, 0),
+           "a section after the first one in a packet was lost");
+    ASSERT(!find_pid(ad.id, 1541), "version 1 stayed");
+
+    // Section 0 ends in the second packet, before the pointer target
+    int len = cat_crc(sec, build_cat(sec, 3, caids, pids, 35, 0, 1));
+    int first = DVB_FRAME - 5, tail = len - first;
+    psi[0] = 0;
+    memcpy(psi + 1, sec, static_cast<size_t>(first));
+    cat_packet(buf, true, 2, psi, 1 + first);
+    psi[0] = static_cast<uint8_t>(tail);
+    memcpy(psi + 1, sec + first, static_cast<size_t>(tail));
+    n = 1 + tail;
+    n += cat_crc(psi + n, build_cat(psi + n, 3, caids, last, 1, 1, 1));
+    cat_packet(buf + DVB_FRAME, true, 3, psi, n);
+    ad.rlen = 2 * DVB_FRAME;
+    pmt_process_stream(&ad);
+    ASSERT(has_sid(&ad, 1800, 0) && has_sid(&ad, 1834, 0),
+           "the section before the pointer target was lost");
+    ASSERT(has_sid(&ad, 1900, 0), "the section after the pointer was lost");
+    ASSERT(!find_pid(ad.id, 1600), "version 2 stayed");
+
+    del_filter(ad.cat_filter);
     opts.emulate_pids_all = 0;
     a[0] = nullptr;
     return 0;
@@ -4336,6 +4412,8 @@ int main() {
               "testing an EMM pid swap in a full pid table")
     TEST_FUNC(test_emm_pid_explicit_request(),
               "testing an addpids= next to pids=all emulation")
+    TEST_FUNC(test_cat_sections_in_packets(),
+              "testing CAT sections packed into TS packets")
     TEST_FUNC(test_parse_cat(), "testing the CAT descriptor parser")
     TEST_FUNC(test_process_cat_store(),
               "testing that the CAT filter keeps the CAT for the CAs")
