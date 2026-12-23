@@ -847,6 +847,8 @@ fe_delivery_system_t dvb_delsys(int aid, int fd, fe_delivery_system_t *sys);
 
 int dvb_frontend_for_system(const std::vector<dvb_frontend> &frontends,
                             int current, fe_delivery_system_t sys) {
+    if (sys == SYS_UNDEFINED)
+        return current;
     for (const auto &frontend : frontends)
         if (frontend.number == current &&
             std::ranges::find(frontend.sys, sys) != frontend.sys.end())
@@ -875,36 +877,31 @@ void dvb_merge_frontend_systems(fe_delivery_system_t *systems,
     }
 }
 
-static void dvb_probe_shared_frontends(adapter *ad) {
-    if (ad->dvb_frontends.size() < 2 || ad->dvb_frontends_probed)
+static void dvb_probe_frontend(int aid, adapter *ad, dvb_frontend &frontend) {
+    char path[100];
+    snprintf(path, sizeof(path), DEV_FRONTEND, ad->pa, frontend.number);
+    int fd = open(path, O_RDWR | O_NONBLOCK);
+    if (fd < 0) {
+        LOG("Cannot probe %s: %s", path, strerror(errno));
         return;
-    bool complete = true;
-    if (!ad->dvb_frontends_probe_started) {
-        ad->dvb_frontends_manual_systems = ad->sys[0] != SYS_UNDEFINED;
-        ad->dvb_frontends_probe_started = true;
     }
-    for (auto &frontend : ad->dvb_frontends) {
-        char path[100];
-        snprintf(path, sizeof(path), DEV_FRONTEND, ad->pa, frontend.number);
-        int fd = open(path, O_RDWR | O_NONBLOCK);
-        if (fd < 0) {
-            LOG("Cannot probe %s: %s", path, strerror(errno));
-            complete = false;
-            continue;
-        }
-        frontend.sys.fill(SYS_UNDEFINED);
-        if (dvb_delsys(ad->id, fd, frontend.sys.data()) == SYS_UNDEFINED)
-            complete = false;
-        close(fd);
-        if (!ad->dvb_frontends_manual_systems)
-            dvb_merge_frontend_systems(ad->sys, frontend);
-    }
-    ad->dvb_frontends_probed = complete;
+    dvb_delsys(aid, fd, frontend.sys.data());
+    close(fd);
+}
+
+static void dvb_probe_shared_frontends(adapter *ad) {
+    if (ad->dvb_frontends.size() < 2)
+        return;
+    for (auto &frontend : ad->dvb_frontends)
+        if (frontend.sys[0] == SYS_UNDEFINED)
+            dvb_probe_frontend(ad->id, ad, frontend);
 }
 
 static int dvb_select_frontend(adapter *ad, fe_delivery_system_t sys) {
     if (ad->dvb_frontends.size() < 2)
         return 0;
+    if (ad->fe < 0)
+        return 0; // not open: dvb_tune fails via its fd_frontend check
     int target =
         dvb_frontend_for_system(ad->dvb_frontends, ad->active_frontend, sys);
     if (target < 0) {
@@ -924,8 +921,10 @@ static int dvb_select_frontend(adapter *ad, fe_delivery_system_t sys) {
         LOG("Cannot switch to %s: %s", path, strerror(errno));
         snprintf(path, sizeof(path), DEV_FRONTEND, ad->pa, previous);
         ad->fe = open(path, O_RDWR | O_NONBLOCK);
-        if (ad->fe < 0)
+        if (ad->fe < 0) {
             LOG("Cannot reopen %s: %s", path, strerror(errno));
+            ad->active_frontend = -1;
+        }
         return -1;
     }
     ad->active_frontend = target;
@@ -2526,12 +2525,12 @@ int dvb_close(adapter *ad) {
 }
 
 static bool same_dvb_device(const char *first, const char *second) {
-    struct stat a{}, b{};
-    if (stat(first, &a) || stat(second, &b))
+    struct stat sa{}, sb{};
+    if (stat(first, &sa) || stat(second, &sb))
         return false;
-    if (S_ISCHR(a.st_mode) && S_ISCHR(b.st_mode))
-        return a.st_rdev == b.st_rdev;
-    return a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+    if (S_ISCHR(sa.st_mode) && S_ISCHR(sb.st_mode))
+        return sa.st_rdev == sb.st_rdev;
+    return sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino;
 }
 
 void find_dvb_adapter() {
@@ -2664,6 +2663,17 @@ void find_dvb_adapter() {
                     i, j, dmx_idx, dmx_idx, opts.demux_offset);
             }
         }
+    for (int k = 0; k < na; ++k) {
+        ad = get_adapter_slot(k);
+        if (!ad || ad->dvb_frontends.size() < 2)
+            continue;
+        bool manual = ad->sys[0] != SYS_UNDEFINED;
+        for (auto &frontend : ad->dvb_frontends) {
+            dvb_probe_frontend(k, ad, frontend);
+            if (!manual)
+                dvb_merge_frontend_systems(ad->sys, frontend);
+        }
+    }
     for (; na < MAX_ADAPTERS; na++)
         if ((ad = get_adapter_slot(na)))
             ad->pa = ad->fn = -1;

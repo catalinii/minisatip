@@ -77,6 +77,8 @@ int test_shared_frontend_systems() {
            "requests keep the current frontend when possible");
     ASSERT(dvb_frontend_for_system(frontends, 0, SYS_ATSC) == -1,
            "unsupported delivery systems must not select a frontend");
+    ASSERT(dvb_frontend_for_system(frontends, 1, SYS_UNDEFINED) == 1,
+           "undefined delivery systems keep the current frontend");
     return 0;
 }
 
