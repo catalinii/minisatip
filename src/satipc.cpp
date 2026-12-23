@@ -2009,31 +2009,9 @@ std::string satipc_name(int aid, int) {
     if (!sip)
         return "";
 
-    std::string delsys;
-    switch (sip->main_sys) {
-    case SYS_DVBS2:
-        delsys = "s2: ";
-        break;
-    case SYS_DVBS:
-        delsys = "s: ";
-        break;
-    case SYS_DVBT2:
-        delsys = "t2: ";
-        break;
-    case SYS_DVBT:
-        delsys = "t: ";
-        break;
-    case SYS_DVBC2:
-        delsys = "c2: ";
-        break;
-    case SYS_DVBC_ANNEX_A:
-        delsys = "c: ";
-        break;
-    default:
-        delsys = "@";
-    }
     std::ostringstream ss;
-    ss << delsys << sip->sip << ":" << sip->sport << " @ "
+    ss << "[" << fe_delsys_map.reverse_lookup((fe_delivery_system_t)sip->main_sys) << "] ";
+    ss << sip->sip << ":" << sip->sport << " @ "
        << str_transport_type[sip->transport_type];
     return ss.str();
 }
