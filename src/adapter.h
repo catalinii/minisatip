@@ -87,12 +87,9 @@ struct struct_adapter {
     SMutex mutex;
     char type; // available on the system
     int fe = -1, dmx, dvr = -1;
-    int pa, fn;
+    int pa, fn; // fn owns the demux/DVR nodes; active_frontend is the open fe
     std::vector<dvb_frontend> dvb_frontends;
     int active_frontend = -1;
-    bool dvb_frontends_probed = false;
-    bool dvb_frontends_probe_started = false;
-    bool dvb_frontends_manual_systems = false;
     // flags
 
     char slow_dev;
