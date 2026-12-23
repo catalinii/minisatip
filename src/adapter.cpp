@@ -344,6 +344,7 @@ int init_hw(int i) {
     ad->tune_time = 0;
     ad->threshold = opts.udp_threshold;
     ad->updating_pids = 0;
+    ad->update_pending = false;
     ad->wait_new_stream = 0;
     ad->drop_buffer = 0;
     ad->pids_updates = 0;
@@ -947,9 +948,11 @@ int update_pids(int aid) {
     bool dp = true;
     adapter *ad;
     ad = get_adapter(aid);
-    if (!ad || ad->updating_pids) {
-        LOG("ad %d [%d], another update_pids is in progress skipping", aid,
-            ad ? ad->id : -1);
+    if (!ad)
+        return 1;
+    if (ad->updating_pids) {
+        ad->update_pending = true;
+        LOG("ad %d, another update_pids is in progress, deferring it", aid);
         return 1;
     }
 
@@ -1062,6 +1065,13 @@ int update_pids(int aid) {
     pmt_pid_updated_pids(ad);
 #endif
     return rv;
+}
+
+// The adapter's thread, under its lock, runs an update_pids() that met
+// another pass
+void run_pending_update(adapter *ad) {
+    if (ad->update_pending.exchange(false))
+        update_pids(ad->id);
 }
 
 void post_tune(adapter *ad) {

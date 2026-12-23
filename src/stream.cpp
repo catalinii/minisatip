@@ -1214,6 +1214,7 @@ int process_dmx(sockets *s) {
     }
     if (drop_after_tune(ad, s))
         return 0;
+    run_pending_update(ad);
 
     int64_t ms_ago = s->rtime - ad->rtime;
     ad->rtime = s->rtime;

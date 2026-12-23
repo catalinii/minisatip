@@ -120,7 +120,11 @@ struct struct_adapter {
               // correctly)
     int adapter_timeout;
     std::string adapter_name;
-    char flush, updating_pids;
+    char flush;
+    // DDCI also runs update_pids() from other adapters' threads; a call that
+    // meets a running pass leaves update_pending for this adapter's thread
+    std::atomic<char> updating_pids{0};
+    std::atomic<bool> update_pending{false};
     int pids_updates;
     // Monotonic source for SPid.order on this adapter, atomic so
     // concurrent mark_pid_add calls never share or lose a value.
@@ -262,6 +266,7 @@ void mark_pid_deleted(int aid, int sid, int _pid, SPid *p);
 // True when a real client stream (not scanner/filter/DDCI marks) owns the pid.
 int spid_has_client_sid(SPid *p);
 int update_pids(int aid);
+void run_pending_update(adapter *ad);
 int tune(int aid, int sid);
 void post_tune(adapter *ad);
 SPid *find_pid(int aid, int p);

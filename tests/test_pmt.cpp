@@ -848,6 +848,33 @@ int test_emm_pid_explicit_request() {
     return 0;
 }
 
+// A CAT that comes while another thread runs update_pids() for the adapter,
+// as a DDCI handover does, still reaches the streams.
+int test_emm_update_during_other_pass() {
+    adapter ad = {};
+    ad.enabled = 1;
+    ad.pat_filter = ad.sdt_filter = ad.cat_filter = -1;
+    a[0] = &ad;
+    opts.emulate_pids_all = 1;
+    mark_pid_add(0, ad.id, 8192);
+    uint8_t cat[32];
+    int caids[] = {0x0664}, old_pid[] = {1541}, new_pid[] = {1600};
+    process_cat(0, cat, build_cat(cat, 1, caids, old_pid, 1), &ad);
+    ASSERT(has_sid(&ad, 1541, 0), "the EMM pid is missing");
+
+    ad.updating_pids = 1; // the other thread's pass
+    process_cat(0, cat, build_cat(cat, 2, caids, new_pid, 1), &ad);
+    ad.updating_pids = 0;
+    process_cat(0, cat, build_cat(cat, 2, caids, new_pid, 1), &ad);
+    run_pending_update(&ad);
+    ASSERT(has_sid(&ad, 1600, 0), "the EMM update was lost");
+    ASSERT(!ad.update_pending, "the deferred update is still pending");
+
+    opts.emulate_pids_all = 0;
+    a[0] = nullptr;
+    return 0;
+}
+
 static int cat_crc(uint8_t *b, int len) {
     copy32(b, len - 4, crc_32(b, len - 4));
     return len;
@@ -4412,6 +4439,8 @@ int main() {
               "testing an EMM pid swap in a full pid table")
     TEST_FUNC(test_emm_pid_explicit_request(),
               "testing an addpids= next to pids=all emulation")
+    TEST_FUNC(test_emm_update_during_other_pass(),
+              "testing a CAT during another thread's update_pids()")
     TEST_FUNC(test_cat_sections_in_packets(),
               "testing CAT sections packed into TS packets")
     TEST_FUNC(test_parse_cat(), "testing the CAT descriptor parser")
