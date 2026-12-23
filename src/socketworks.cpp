@@ -755,6 +755,13 @@ int get_thread_index() {
     return i;
 }
 
+// The fifo is filled under the socket lock (stream data, replies), so its
+// fill level is read under that lock too
+size_t queued_bytes(sockets *s) {
+    std::lock_guard<SMutex> lock(s->mutex);
+    return fifo_used(&s->fifo);
+}
+
 void *select_and_execute(void *arg) {
     int rv, rlen, les, es, pos_len, old_rlen;
     unsigned char buf[10240], *pos;
@@ -804,7 +811,7 @@ void *select_and_execute(void *arg) {
                 p.fd = ps->sock;
                 p.events = ps->events;
 
-                if (fifo_used(&ps->fifo))
+                if (queued_bytes(ps))
                     p.events |= POLLOUT;
 
                 p.revents = 0;
@@ -844,7 +851,7 @@ void *select_and_execute(void *arg) {
                     c_time = getTick();
                     ss->iteration++;
                     ss->revents = p.revents;
-                    size_t buffered = fifo_used(&ss->fifo);
+                    size_t buffered = queued_bytes(ss);
 
                     DEBUGM(
                         "event on socket index %d handle %d type %d "
@@ -1021,7 +1028,7 @@ void *select_and_execute(void *arg) {
                     continue;
                 if (((ss->timeout_ms > 0) &&
                      (lt - ss->rtime > ss->timeout_ms) &&
-                     (fifo_used(&ss->fifo) == 0)) ||
+                     (queued_bytes(ss) == 0)) ||
                     (ss->force_close)) {
                     if (ss->timeout && !ss->force_close) {
                         if (ss->sock == SOCK_TIMEOUT)
@@ -1138,17 +1145,6 @@ void set_socket_buffer(int sid, uint8_t *buf, int len) {
 
     ss->buf = buf;
     ss->lbuf = len;
-}
-
-uint64_t get_allocated_memory() {
-    uint64_t allocated_memory = 0;
-    size_t n = std::min(sockets_pool.size(), sockets_pool.capacity());
-    for (size_t index = 0; index < n; ++index) {
-        sockets *ss = sockets_pool[index];
-        if (ss && ss->fifo.size)
-            allocated_memory += ss->fifo.size;
-    }
-    return allocated_memory;
 }
 
 void set_socket_send_buffer(int sock, int len) {

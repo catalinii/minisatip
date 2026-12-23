@@ -17,6 +17,7 @@ typedef struct fifo { // plain indices: cross-thread users lock
 
 int _create_fifo(SFIFO *f, size_t no, const char *file, int line);
 void free_fifo(SFIFO *f);
+uint64_t get_allocated_memory(); // bytes in all FIFOs
 static inline size_t fifo_available(SFIFO *f) {
     return f->size - (f->write_index - f->read_index);
 }

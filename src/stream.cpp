@@ -1595,7 +1595,7 @@ int get_stream_buffered_size(int s_id) {
     sockets *s = get_sockets(sid->rsock_id);
     if (!s)
         return 0;
-    return static_cast<int>(fifo_used(&s->fifo));
+    return static_cast<int>(queued_bytes(s));
 }
 
 // Slot readers for the status API; a null slot reads as zero/empty.
