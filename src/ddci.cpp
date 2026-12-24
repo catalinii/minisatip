@@ -2355,7 +2355,7 @@ constexpr int DDCI_CAT_DESC_MAX = 1021 - 5 - 4;
 // The owner's CAT drives the CAT the CAM gets: only descriptors whose CAID
 // the CAM handles, each pointing at its EMM pid's ddpid.
 int ddci_process_cat(ddci_device_t *d, int aid, const SCat &cat) {
-    if (cat.ver < 0)
+    if (!cat.is_current())
         return 0;
 
     std::unique_lock<SMutex> lock(d->mutex);

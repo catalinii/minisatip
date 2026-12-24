@@ -2108,7 +2108,7 @@ int store_cat(SCat &cat, const uint8_t *b, int len) {
 // Adds a section to the CAT being assembled; true once a new current version
 // is complete. A next CAT (current_next_indicator 0) does not count.
 bool add_cat_section(SCatTable &table, const SCat &cat) {
-    if (cat.ver < 0 || cat.section.size() < 8 || !(cat.section[5] & 1))
+    if (!cat.is_current())
         return false;
     int num = cat.section[6], last = cat.section[7];
     if (num > last)

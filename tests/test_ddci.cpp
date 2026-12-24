@@ -2751,6 +2751,13 @@ int test_ddci_cat_version_change() {
     uint8_t cat[sizeof(emm_cat)];
     bump_emm_cat(cat);
     cat[13] = 0x33; // the 0B00 EMM leaves pid 48 too
+    cat[5] &= 0xfe;
+    ddci_feed_cat(cat, sizeof(cat), &d);
+    ASSERT(d.cat_ver == ver && !d.cat_changed &&
+               get_pid_mapping_allddci(1, 49) != -1 &&
+               get_pid_mapping_allddci(1, 50) == -1,
+           "next CAT changed the CAM's EMM mappings");
+    cat[5] |= 1;
     ddci_feed_cat(cat, sizeof(cat), &d);
     ASSERT_EQUAL(get_pid_mapping_allddci(1, 49), -1, "old EMM pid 49 gone");
     ASSERT(get_pid_mapping_allddci(1, 50) != -1, "new EMM pid 50 mapped");
