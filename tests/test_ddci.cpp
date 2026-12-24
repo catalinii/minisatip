@@ -4131,7 +4131,7 @@ int test_process_cat_bounds_and_invalid_pids() {
 }
 
 // Secondary tuners must not spill CAT/TDT onto ddpid 2/21; leaving promotes.
-int test_ddci_cat_tdt_single_owner_handover() {
+int test_ddci_cat_tdt_single_owner_handover(bool full) {
     ddci_device_t d = {};
     ca_device_t ca = {};
     adapter a0 = {}, a1 = {}, a2 = {};
@@ -4187,6 +4187,13 @@ int test_ddci_cat_tdt_single_owner_handover() {
     ASSERT(get_pid_mapping_allddci(1, 20, &dpid) == 0 && dpid == 20,
            "ddpid 20 stays while sibling p1b runs");
 
+    if (full) {
+        int pid = 6000;
+        while (mark_pid_add(7, 2, pid) == 0)
+            ++pid;
+        update_pids(2);
+    }
+
     // Closing last PMT on ad 1 atomically promotes ad 2 onto ddpid 1 and 20.
     int updates = a2.pids_updates;
     ddci_del_pmt(&a1, p1b);
@@ -4203,6 +4210,15 @@ int test_ddci_cat_tdt_single_owner_handover() {
     ASSERT(get_pid_mapping_allddci(2, 20, &dpid) == 0 && dpid == 20,
            "promoted ad 2 holds ddpid 20");
     run_pending_update(&a2);
+    if (full) {
+        ASSERT(!a2.cat_users && !a2.update_pending, "retrying without room");
+        for (int pid : {6000, 6001}) {
+            mark_pid_deleted(2, 7, pid, nullptr);
+            update_pids(2);
+            ASSERT(a2.update_pending, "freeing a slot did not retry handover");
+            run_pending_update(&a2);
+        }
+    }
     ASSERT(!a2.update_pending && a2.cat_users == 1 && get_filter(a2.cat_filter),
            "CAT subscription missing");
     for (int pid : {1, 20}) {
@@ -4210,8 +4226,13 @@ int test_ddci_cat_tdt_single_owner_handover() {
         ASSERT(p && p->flags == PID_STATE_ACTIVE && p->has_stream(DDCI_SID),
                "promoted adapter did not subscribe to CAT/TDT");
     }
-    f->adapter = 2;
-    ddci_feed_cat(emm_cat, sizeof(emm_cat), &d);
+    if (full) {
+        mark_pids_deleted(2, 7, nullptr);
+        update_pids(2);
+        ASSERT(!a2.update_pending, "completed handover scheduled again");
+    }
+    store_cat(a2.cat, emm_cat, sizeof(emm_cat));
+    ddci_cat(&a2);
     ASSERT(get_pid_mapping_allddci(2, 48) != -1, "promoted ad 2 EMM mapped");
 
     ddci_del_pmt(&a2, p2);
@@ -4459,8 +4480,10 @@ int main() {
               "testing a new CAT/TDT owner after the device empties");
     TEST_FUNC(test_ddci_open_resets_cat_owner(),
               "testing DDCI open clears the CAT/TDT owner");
-    TEST_FUNC(test_ddci_cat_tdt_single_owner_handover(),
+    TEST_FUNC(test_ddci_cat_tdt_single_owner_handover(false),
               "testing single-owner DDCI CAT/TDT reservation and handover");
+    TEST_FUNC(test_ddci_cat_tdt_single_owner_handover(true),
+              "testing DDCI handover as PID slots become available");
     pmts.destroy_all();
     filters.destroy_all();
     fflush(stdout);
