@@ -345,6 +345,9 @@ int init_hw(int i) {
     ad->threshold = opts.udp_threshold;
     ad->updating_pids = false;
     ad->update_pending = false;
+#ifndef DISABLE_DDCI
+    ad->cat_handover_pending = false;
+#endif
     ad->wait_new_stream = 0;
     ad->drop_buffer = 0;
     ad->pids_updates = 0;
@@ -995,6 +998,11 @@ int update_pids(int aid) {
             ad->pids[i].flags = 0;
             ad->pids[i].packets2 = 0;
             ad->pids[i].packets = 0;
+#ifndef DISABLE_DDCI
+            // A handover with no room for CAT/TDT can now retry.
+            if (ad->cat_handover_pending)
+                ad->update_pending = true;
+#endif
         }
 
 #ifndef DISABLE_PMT
@@ -1071,7 +1079,8 @@ void run_pending_update(adapter *ad) {
     if (!ad->update_pending.exchange(false))
         return;
 #ifndef DISABLE_DDCI
-    ddci_apply_cat_handover(ad);
+    if (ad->cat_handover_pending.exchange(false))
+        ddci_apply_cat_handover(ad);
 #endif
     update_pids(ad->id);
 }

@@ -128,6 +128,9 @@ struct struct_adapter {
     // The adapter thread drains deferred updates and DDCI ownership changes.
     std::atomic<bool> updating_pids{false};
     std::atomic<bool> update_pending{false};
+#ifndef DISABLE_DDCI
+    std::atomic<bool> cat_handover_pending{false};
+#endif
     int pids_updates;
     // Monotonic source for SPid.order on this adapter, atomic so
     // concurrent mark_pid_add calls never share or lose a value.

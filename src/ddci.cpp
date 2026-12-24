@@ -122,14 +122,17 @@ int find_ddci_pid(ddci_device_t *d, int pid) {
     return -1;
 }
 
-static void subscribe_source_pid(ddci_device_t *d, ddci_mapping_table_t &m) {
-    if (m.pid_added >= 0 || mark_pid_add(DDCI_SID, m.ad, m.pid) < 0)
-        return;
+static bool subscribe_source_pid(ddci_device_t *d, ddci_mapping_table_t &m) {
+    if (m.pid_added >= 0)
+        return true;
+    if (mark_pid_add(DDCI_SID, m.ad, m.pid) < 0)
+        return false;
     m.pid_added = 1;
     if (m.pid == 1 && !d->disable_cat) {
         m.cat_user = true;
         cat_filter_users(m.ad, 1);
     }
+    return true;
 }
 
 int add_pid_mapping_table(int ad, int pid, int pmt, ddci_device_t *d,
@@ -407,8 +410,10 @@ static int promote_cat_owner(ddci_device_t *d, int leaving_ad, int leaving_pmt) 
             add_pid_mapping_table(next_owner, 20, id, d, 0);
         }
     }
-    if (auto *ad = get_adapter_nw(next_owner))
+    if (auto *ad = get_adapter_nw(next_owner)) {
+        ad->cat_handover_pending = true;
         ad->update_pending = true;
+    }
     LOG("DDCI %d: promoted adapter %d to CAT/TDT owner", d->id, next_owner);
     return next_owner;
 }
@@ -423,8 +428,8 @@ void ddci_apply_cat_handover(adapter *ad) {
             continue;
         for (int pid : {1, 20}) {
             auto it = get_pid_mapping(d, ad->id, pid);
-            if (it != d->mapping.end())
-                subscribe_source_pid(d, it->second);
+            if (it != d->mapping.end() && !subscribe_source_pid(d, it->second))
+                ad->cat_handover_pending = true;
         }
     }
     // Install the filter before the first packet on the new owner.
