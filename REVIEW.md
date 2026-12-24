@@ -54,6 +54,31 @@ Review the changes on the current branch against `master`
   or handles one member of a kind, list the kind's members and
   disposition each (covered, out of scope with reason, or unresolved).
 
+## Patterns to watch for (from past review rounds)
+
+- Cached hardware state dies with its fd: closing or reopening a device
+  invalidates state cached from it (LNB voltage/tone, DiSEqC position).
+  Audit every cache (e.g. `old_pol`/`old_hiband`/`old_diseqc`) on each
+  close, reopen, and device-switch path.
+- Newly load-bearing fields must join change detection: when a field
+  starts selecting hardware or state (delivery system picking a
+  frontend), every compare/retune/dedup function must compare it,
+  or same-parameter changes silently never take effect.
+- Probing must reach the state that routes: filling per-device
+  capability (frontend systems) without merging it into selection
+  state (adapter systems) leaves failure-retry paths unreachable.
+- Dead states need a reachable recovery: a failure that leaves a
+  resource unusable (closed fd, cleared active index) must have a
+  close/reinit path, and an identical retry must not report success
+  while the resource is still dead.
+- State set before success must reset on failure: fields assigned
+  before an operation completes (active frontend set before open)
+  need a reset on every failure and close path, not just the happy one.
+- Check driver semantics before designing fd lifetime: shared
+  hardware constraints live in the driver source (single demod
+  behind two frontends, `mfe_shared` EBUSY on second write-open);
+  read it before assuming opens, switches, or closes are cheap.
+
 ## Convergence
 
 - Open discovery and a known evidence gap are different jobs.
