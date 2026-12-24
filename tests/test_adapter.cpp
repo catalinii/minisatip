@@ -828,6 +828,12 @@ int test_manual_sys_and_close_resets_active_frontend() {
     ASSERT(!ad.manual_sys && ad.sys[0] == SYS_UNDEFINED,
            "unknown set_adapters_delsys clears manual_sys");
 
+    char repeated[] = "0:dvbs2,0:dvbt";
+    set_adapters_delsys(repeated);
+    ASSERT(ad.manual_sys && ad.sys[0] == SYS_DVBT &&
+               ad.sys[1] == SYS_UNDEFINED,
+           "later preset in the same option clears the earlier companion");
+
     ad.enabled = 1;
     ad.fe = -1;
     ad.sock = -1;
