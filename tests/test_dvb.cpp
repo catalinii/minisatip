@@ -249,9 +249,12 @@ int test_shared_frontend_select() {
                  "not-open adapter returns 0 so dvb_tune fails via fd check");
     ASSERT_EQUAL(mock_open_state.calls, 0, "not-open guard opens no fd");
 
-    // Open on frontend 0; same-target and SYS_UNDEFINED are no-ops.
-    ad.fe = open("/dev/null", O_RDWR);
-    ASSERT(ad.fe >= 0, "need stand-in frontend fd");
+    // Both frontends held open; same-target and SYS_UNDEFINED are no-ops.
+    ad.dvb_frontends[0].fd = open("/dev/null", O_RDWR);
+    ad.dvb_frontends[1].fd = open("/dev/null", O_RDWR);
+    ASSERT(ad.dvb_frontends[0].fd >= 0 && ad.dvb_frontends[1].fd >= 0,
+           "need stand-in frontend fds");
+    ad.fe = ad.dvb_frontends[0].fd;
     ad.active_frontend = 0;
     ad.tp.freq = 11362000;
     ASSERT_EQUAL(dvb_select_frontend(&ad, SYS_DVBS2, mock_open_frontend), 0,
@@ -264,49 +267,68 @@ int test_shared_frontend_select() {
     ASSERT_EQUAL(dvb_select_frontend(&ad, SYS_ATSC, mock_open_frontend), -1,
                  "unsupported delsys returns -1");
     ASSERT(ad.tp.freq.value_or(-1) == 0 && ad.active_frontend == 0 &&
-               ad.fe >= 0,
+               ad.fe == ad.dvb_frontends[0].fd,
            "unsupported delsys clears tp.freq while keeping open frontend");
 
-    // Switch 0 -> 1 updates active_frontend and resets cached LNB/DiSEqC state.
+    // Keep-open switch 0 -> 1 swaps fe fd without opening or LNB state reset.
     ad.old_diseqc = 1;
     ad.old_hiband = 1;
     ad.old_pol = 2;
     ASSERT_EQUAL(dvb_select_frontend(&ad, dvbt2, mock_open_frontend), 0,
                  "switch from fe0 to fe1 succeeds");
-    ASSERT(ad.active_frontend == 1 && ad.fe >= 0 && ad.dmx_source == -1 &&
-               ad.old_diseqc == -1 && ad.old_hiband == -1 && ad.old_pol == -1 &&
-               mock_open_state.last_path == "/dev/dvb/adapter99/frontend1",
-           "switch updates active_frontend, resets switch state, keeps dmx_source");
+    ASSERT(ad.active_frontend == 1 && ad.fe == ad.dvb_frontends[1].fd &&
+               ad.dmx_source == -1 && ad.old_diseqc == 1 &&
+               ad.old_hiband == 1 && ad.old_pol == 2 &&
+               mock_open_state.calls == 0,
+           "keep-open switch swaps fd, keeps LNB cache, opens nothing");
 
     // Switch 1 -> 0 with dmx_source >= 0 updates dmx_source to target.
     ad.dmx_source = 1;
     ASSERT_EQUAL(dvb_select_frontend(&ad, SYS_DVBS, mock_open_frontend), 0,
                  "switch back to fe0 succeeds");
-    ASSERT(ad.active_frontend == 0 && ad.dmx_source == 0,
+    ASSERT(ad.active_frontend == 0 && ad.fe == ad.dvb_frontends[0].fd &&
+               ad.dmx_source == 0 && mock_open_state.calls == 0,
            "switch updates active dmx_source to target frontend");
 
-    // Target open fails, reopen previous succeeds: stays on fe0, clears tp.freq.
+    // Fallback: fe1 not held open, close/open succeeds and resets LNB cache.
+    close(ad.dvb_frontends[1].fd);
+    ad.dvb_frontends[1].fd = -1;
+    ad.tp.freq = 474000;
+    mock_open_state = {};
+    ASSERT_EQUAL(dvb_select_frontend(&ad, dvbt2, mock_open_frontend), 0,
+                 "fallback switch to unheld fe1 succeeds");
+    ASSERT(ad.active_frontend == 1 && ad.fe == ad.dvb_frontends[1].fd &&
+               ad.fe >= 0 && ad.dvb_frontends[0].fd == -1 &&
+               ad.old_diseqc == -1 && ad.old_hiband == -1 &&
+               ad.old_pol == -1 && mock_open_state.calls == 1,
+           "fallback opens target, closes current, resets LNB cache");
+
+    // Fallback single failure: target fails, reopen previous succeeds.
+    ad.dvb_frontends[0].fd = -1;
     ad.tp.freq = 474000;
     ad.force_close = 0;
-    mock_open_state = {0, false, true, ""};
-    ASSERT_EQUAL(dvb_select_frontend(&ad, dvbt2, mock_open_frontend), -1,
+    mock_open_state = {0, true, false, ""};
+    ASSERT_EQUAL(dvb_select_frontend(&ad, SYS_DVBS, mock_open_frontend), -1,
                  "single open failure returns -1");
-    ASSERT(ad.fe >= 0 && ad.active_frontend == 0 &&
+    ASSERT(ad.fe >= 0 && ad.fe == ad.dvb_frontends[1].fd &&
+               ad.active_frontend == 1 &&
                ad.tp.freq.value_or(-1) == 0 && ad.force_close == 0,
            "single failure reopens previous fe and clears tp.freq");
 
     // Double failure: both target and previous fail -> request_adapter_close.
     ad.tp.freq = 474000;
     mock_open_state = {0, true, true, ""};
-    ASSERT_EQUAL(dvb_select_frontend(&ad, dvbt2, mock_open_frontend), -1,
+    ASSERT_EQUAL(dvb_select_frontend(&ad, SYS_DVBS, mock_open_frontend), -1,
                  "double open failure returns -1");
     ASSERT(ad.fe == -1 && ad.active_frontend == -1 &&
+               ad.dvb_frontends[0].fd == -1 && ad.dvb_frontends[1].fd == -1 &&
                ad.tp.freq.value_or(-1) == 0 && ad.force_close == 1,
            "double failure clears state and requests adapter close");
 
     // Failure with previous == -1 skips bogus frontend-1 reopen attempt.
-    ad.fe = open("/dev/null", O_RDWR);
-    ASSERT(ad.fe >= 0, "need stand-in fd for previous==-1 test");
+    ad.dvb_frontends[0].fd = open("/dev/null", O_RDWR);
+    ASSERT(ad.dvb_frontends[0].fd >= 0, "need stand-in fd for previous test");
+    ad.fe = ad.dvb_frontends[0].fd;
     ad.active_frontend = -1;
     ad.tp.freq = 474000;
     ad.force_close = 0;
@@ -314,8 +336,8 @@ int test_shared_frontend_select() {
     ASSERT_EQUAL(dvb_select_frontend(&ad, dvbt2, mock_open_frontend), -1,
                  "failure with previous==-1 returns -1");
     ASSERT(mock_open_state.calls == 1 && ad.fe == -1 &&
-               ad.active_frontend == -1 && ad.tp.freq.value_or(-1) == 0 &&
-               ad.force_close == 1,
+               ad.dvb_frontends[0].fd == -1 && ad.active_frontend == -1 &&
+               ad.tp.freq.value_or(-1) == 0 && ad.force_close == 1,
            "previous==-1 failure never attempts frontend-1 reopen");
 
     // Single-frontend guard fires even when fe is open and delsys mismatches.
@@ -360,21 +382,26 @@ int test_shared_frontend_select() {
            "dvb_tune clears retry state and tp.freq on selection failure");
     a[0] = saved_a0;
 
-    // Lifecycle resets: dvb_close and failed dvb_open_device clear active_frontend.
+    // Lifecycle resets: dvb_close and failed dvb_open_device clear state.
+    ad.dvb_frontends[0].fd = open("/dev/null", O_RDWR);
+    ad.dvb_frontends[1].fd = open("/dev/null", O_RDWR);
+    ASSERT(ad.dvb_frontends[0].fd >= 0 && ad.dvb_frontends[1].fd >= 0,
+           "need stand-in fds for dvb_close");
+    ad.fe = ad.dvb_frontends[0].fd;
     ad.dmx = open("/dev/null", O_RDWR);
     ASSERT(ad.dmx >= 0, "need stand-in dmx fd for dvb_close");
     ad.active_frontend = 1;
     ASSERT_EQUAL(dvb_close(&ad), 0, "dvb_close succeeds");
-    ASSERT(ad.dmx == -1 && ad.active_frontend == -1,
-           "dvb_close closes dmx and resets active_frontend");
+    ASSERT(ad.dmx == -1 && ad.fe == -1 && ad.active_frontend == -1 &&
+               ad.dvb_frontends[0].fd == -1 && ad.dvb_frontends[1].fd == -1,
+           "dvb_close closes dmx and all frontend fds, resets state");
 
-    close(ad.fe);
-    ad.fe = -1;
     ad.active_frontend = 1;
     ASSERT_EQUAL(dvb_open_device(&ad), 1,
                  "dvb_open_device fails on missing adapter99");
-    ASSERT(ad.fe == -1 && ad.dvr == -1 && ad.active_frontend == -1,
-           "failed dvb_open_device resets active_frontend alongside fe/dvr");
+    ASSERT(ad.fe == -1 && ad.dvr == -1 && ad.active_frontend == -1 &&
+               ad.dvb_frontends[0].fd == -1 && ad.dvb_frontends[1].fd == -1,
+           "failed dvb_open_device resets fds and active_frontend");
     return 0;
 }
 

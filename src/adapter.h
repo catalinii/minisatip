@@ -79,6 +79,7 @@ typedef struct struct_adapter adapter;
 struct dvb_frontend {
     int number;
     std::array<fe_delivery_system_t, MAX_DELSYS> sys{};
+    int fd = -1; // keep-open frontend fd, -1 when not held
 };
 
 struct struct_adapter {
