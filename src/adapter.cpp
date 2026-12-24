@@ -2111,6 +2111,7 @@ void set_adapters_delsys(char *o) {
                  .value_or(SYS_UNDEFINED);
 
         ad = get_or_alloc_adapter(a_id);
+        std::ranges::fill(ad->sys, SYS_UNDEFINED);
         ad->sys[0] = ds;
         ad->manual_sys = ds != SYS_UNDEFINED;
 
