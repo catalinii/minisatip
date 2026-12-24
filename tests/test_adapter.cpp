@@ -767,6 +767,79 @@ int test_get_adapter_decerrs() {
     return 0;
 }
 
+int test_compare_tunning_parameters_sys() {
+    adapter ad = {};
+    adapter *saved_a = a[0];
+    a[0] = &ad;
+    ad.id = 0;
+    ad.enabled = 1;
+    ad.tp.freq = 474000;
+    ad.tp.diseqc = 1;
+    ad.tp.mtype = QAM_64;
+    ad.tp.sys = SYS_DVBT;
+
+    transponder tp;
+    tp.freq = 474000;
+    tp.diseqc = 1;
+    tp.mtype = QAM_64;
+
+    tp.sys = SYS_DVBT;
+    ASSERT_EQUAL(compare_tunning_parameters(0, &tp), 0,
+                 "identical delivery system does not trigger retune");
+
+    tp.sys = static_cast<fe_delivery_system_t>(SYS_DVBT2);
+    ASSERT_EQUAL(compare_tunning_parameters(0, &tp), 1,
+                 "DVBT to DVBT2 change triggers retune even on same freq");
+
+    tp.sys = SYS_DVBC_ANNEX_A;
+    ASSERT_EQUAL(compare_tunning_parameters(0, &tp), 1,
+                 "DVBT to DVBC change triggers retune even on same freq");
+
+    tp.sys = std::nullopt;
+    ASSERT_EQUAL(compare_tunning_parameters(0, &tp), 0,
+                 "omitted delivery system preserves existing no-retune path");
+
+    tp.sys = SYS_UNDEFINED;
+    ASSERT_EQUAL(compare_tunning_parameters(0, &tp), 0,
+                 "explicit SYS_UNDEFINED preserves existing no-retune path");
+
+    ad.tp.sys = std::nullopt;
+    tp.sys = SYS_DVBT;
+    ASSERT_EQUAL(compare_tunning_parameters(0, &tp), 1,
+                 "concrete delivery system retunes over undefined adapter sys");
+
+    a[0] = saved_a;
+    return 0;
+}
+
+int test_manual_sys_and_close_resets_active_frontend() {
+    adapter ad = {};
+    adapter *saved_a = a[0];
+    a[0] = &ad;
+    ad.id = 0;
+
+    char valid[] = "0:dvbs2";
+    set_adapters_delsys(valid);
+    ASSERT(ad.manual_sys && ad.sys[0] == SYS_DVBS2 && ad.sys[1] == SYS_DVBS,
+           "valid set_adapters_delsys sets manual_sys and delivery systems");
+
+    char invalid[] = "0:bad";
+    set_adapters_delsys(invalid);
+    ASSERT(!ad.manual_sys && ad.sys[0] == SYS_UNDEFINED,
+           "unknown set_adapters_delsys clears manual_sys");
+
+    ad.enabled = 1;
+    ad.fe = -1;
+    ad.sock = -1;
+    ad.active_frontend = 1;
+    close_adapter(0);
+    ASSERT(!ad.enabled && ad.active_frontend == -1,
+           "close_adapter resets active_frontend alongside fe");
+
+    a[0] = saved_a;
+    return 0;
+}
+
 int main() {
     opts.log = 1;
     opts.debug = 255;
@@ -817,6 +890,10 @@ int main() {
               "test demux_index_for_frontend and adapter::demux_index");
     TEST_FUNC(test_get_adapter_decerrs(),
               "test decrypt errors are exported as ad_decerr");
+    TEST_FUNC(test_compare_tunning_parameters_sys(),
+              "test compare_tunning_parameters detects delivery system changes");
+    TEST_FUNC(test_manual_sys_and_close_resets_active_frontend(),
+              "test manual_sys preset tracking and active_frontend close reset");
 
     return 0;
 }
