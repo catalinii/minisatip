@@ -34,7 +34,6 @@ typedef struct struct_satipc {
     char sip[40];
     char source_ip[20]; // source ip address
     int sport;
-    uint8_t main_sys;
     char session[18];
     int stream_id;
     int listen_udp;
