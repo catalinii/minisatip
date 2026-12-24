@@ -2004,13 +2004,16 @@ fe_delivery_system_t satipc_delsys(int, int, fe_delivery_system_t *) {
 }
 
 std::string satipc_name(int aid, int) {
+    adapter *ad = get_adapter(aid);
     satipc *sip = get_configured_satip(aid);
 
+    if (!ad)
+        return "";
     if (!sip)
         return "";
 
     std::ostringstream ss;
-    ss << "[" << fe_delsys_map.reverse_lookup((fe_delivery_system_t)sip->main_sys) << "] ";
+    ss << "[" << fe_delsys_map.reverse_lookup((fe_delivery_system_t)ad->sys[0]) << "] ";
     ss << sip->sip << ":" << sip->sport << " @ "
        << str_transport_type[sip->transport_type];
     return ss.str();
@@ -2078,7 +2081,6 @@ int add_satip_server(char *host, int port, int fe, uint8_t delsys,
         ad->sys[1] = SYS_DVBT;
     if (ad->sys[0] == SYS_DVBC2)
         ad->sys[1] = SYS_DVBC_ANNEX_A;
-    sip->main_sys = ad->sys[0];
     sip->addpids = 1;
     sip->setup_pids = 0;
     sip->tcp_size = 0;
