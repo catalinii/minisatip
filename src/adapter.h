@@ -21,6 +21,10 @@ struct SCat {
     int ver = -1;
     std::vector<uint8_t> section;
     std::vector<SCatEntry> entries;
+
+    bool is_current() const {
+        return ver >= 0 && section.size() >= 8 && (section[5] & 1);
+    }
 };
 
 // The current CAT assembled section by section; done is the last complete one
