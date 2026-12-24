@@ -2648,6 +2648,7 @@ static void emm_fixture_reset() {
     filters.slot(0) = nullptr;
     ca_devices[0] = NULL;
     ddci_devices[0] = NULL;
+    a.fill(nullptr); // the tests' adapters lived on their stack
 }
 
 // emm_cat at version 3, with its 188A EMM moved from pid 49 to 50.
