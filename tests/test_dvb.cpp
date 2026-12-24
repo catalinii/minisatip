@@ -26,11 +26,15 @@
 #include "utils.h"
 #include "utils/testing.h"
 
+#include <algorithm>
+#include <array>
 #include <cerrno>
 #include <cstdarg>
 #include <fcntl.h>
 #include <linux/dvb/frontend.h>
+#include <string>
 #include <string.h>
+#include <string_view>
 #include <unistd.h>
 
 extern bool dvb_lock_retry_due(adapter *ad, int64_t now);
@@ -49,21 +53,31 @@ extern void clear_pmt_for_adapter(int aid);
 extern int process_pat(int filter, unsigned char *b, int len, void *opaque);
 extern int process_pmt(int filter, unsigned char *b, int len, void *opaque);
 #endif
+using dvb_frontend_probe_fn = void (*)(int aid, adapter *ad,
+                                       dvb_frontend &frontend);
+using dvb_frontend_open_fn = int (*)(const char *path);
+
 extern int dvb_frontend_for_system(const std::vector<dvb_frontend> &frontends,
                                    int current, fe_delivery_system_t sys);
 extern void dvb_merge_frontend_systems(fe_delivery_system_t *systems,
                                        const dvb_frontend &frontend);
+extern void dvb_probe_shared_frontends(adapter *ad, int aid,
+                                       dvb_frontend_probe_fn probe);
+extern int dvb_select_frontend(adapter *ad, fe_delivery_system_t sys,
+                               dvb_frontend_open_fn open_fe);
+extern int dvb_open_device(adapter *ad);
+extern int dvb_close(adapter *ad);
 
 int test_shared_frontend_systems() {
     constexpr auto dvbt2 = static_cast<fe_delivery_system_t>(SYS_DVBT2);
-    dvb_frontend satellite{0, {SYS_DVBS, SYS_DVBS2}};
-    dvb_frontend terrestrial{1, {SYS_DVBT, dvbt2, SYS_DVBC_ANNEX_A}};
+    dvb_frontend satellite{0, {{SYS_DVBS, SYS_DVBS2}}};
+    dvb_frontend terrestrial{1, {{SYS_DVBT, dvbt2, SYS_DVBC_ANNEX_A}}};
     std::vector<dvb_frontend> frontends{satellite, terrestrial};
-    fe_delivery_system_t systems[MAX_DELSYS]{};
+    std::array<fe_delivery_system_t, MAX_DELSYS> systems{};
 
-    dvb_merge_frontend_systems(systems, satellite);
-    dvb_merge_frontend_systems(systems, terrestrial);
-    dvb_merge_frontend_systems(systems, satellite);
+    dvb_merge_frontend_systems(systems.data(), satellite);
+    dvb_merge_frontend_systems(systems.data(), terrestrial);
+    dvb_merge_frontend_systems(systems.data(), satellite);
     ASSERT(systems[0] == SYS_DVBS && systems[1] == SYS_DVBS2 &&
                systems[2] == SYS_DVBT && systems[3] == dvbt2 &&
                systems[4] == SYS_DVBC_ANNEX_A &&
@@ -73,12 +87,294 @@ int test_shared_frontend_systems() {
            "terrestrial requests select the terrestrial frontend");
     ASSERT(dvb_frontend_for_system(frontends, 1, SYS_DVBS2) == 0,
            "satellite requests switch back to the satellite frontend");
-    ASSERT(dvb_frontend_for_system(frontends, 1, SYS_DVBC_ANNEX_A) == 1,
-           "requests keep the current frontend when possible");
     ASSERT(dvb_frontend_for_system(frontends, 0, SYS_ATSC) == -1,
            "unsupported delivery systems must not select a frontend");
     ASSERT(dvb_frontend_for_system(frontends, 1, SYS_UNDEFINED) == 1,
            "undefined delivery systems keep the current frontend");
+
+    // Overlapping systems prefer keeping the current frontend over entry 0.
+    std::vector<dvb_frontend> overlap{
+        {0, {{SYS_DVBS, SYS_DVBC_ANNEX_A}}},
+        {1, {{SYS_DVBT, SYS_DVBC_ANNEX_A}}}};
+    ASSERT(dvb_frontend_for_system(overlap, 1, SYS_DVBC_ANNEX_A) == 1 &&
+               dvb_frontend_for_system(overlap, 0, SYS_DVBC_ANNEX_A) == 0,
+           "requests keep the current frontend when multiple match");
+
+    // Overflow past MAX_DELSYS drops excess entries without overwriting earlier ones.
+    std::array<fe_delivery_system_t, MAX_DELSYS> capped{};
+    dvb_frontend full{0, {{SYS_DVBS, SYS_DVBS2, SYS_DVBT, dvbt2,
+                           SYS_DVBC_ANNEX_A, SYS_DVBC_ANNEX_B, SYS_ATSC,
+                           SYS_ISDBT, SYS_ISDBS, SYS_ISDBC}}};
+    dvb_frontend extra{1, {{SYS_DSS}}};
+    dvb_merge_frontend_systems(capped.data(), full);
+    dvb_merge_frontend_systems(capped.data(), extra);
+    ASSERT(capped[0] == SYS_DVBS && capped[MAX_DELSYS - 1] == SYS_ISDBC &&
+               std::ranges::find(capped, SYS_DSS) == capped.end(),
+           "MAX_DELSYS cap preserves existing entries on overflow");
+    return 0;
+}
+
+static struct {
+    bool fail_fe0;
+    bool fail_fe1;
+    int fe0_calls;
+    int fe1_calls;
+} mock_probe_state;
+
+static void mock_probe_frontend(int, adapter *, dvb_frontend &frontend) {
+    constexpr auto dvbt2 = static_cast<fe_delivery_system_t>(SYS_DVBT2);
+    if (frontend.number == 0) {
+        ++mock_probe_state.fe0_calls;
+        if (!mock_probe_state.fail_fe0) {
+            frontend.sys[0] = SYS_DVBS;
+            frontend.sys[1] = SYS_DVBS2;
+        }
+    } else if (frontend.number == 1) {
+        ++mock_probe_state.fe1_calls;
+        if (!mock_probe_state.fail_fe1) {
+            frontend.sys[0] = SYS_DVBT;
+            frontend.sys[1] = dvbt2;
+        }
+    }
+}
+
+int test_shared_frontend_probe_gap_fill() {
+    constexpr auto dvbt2 = static_cast<fe_delivery_system_t>(SYS_DVBT2);
+
+    // 1. EBUSY on fe1 at discovery, then open-time gap-fill merges fe1 into ad->sys.
+    adapter ad = {};
+    ad.dvb_frontends = {{0, {}}, {1, {}}};
+    mock_probe_state = {false, true, 0, 0};
+    dvb_probe_shared_frontends(&ad, 0, mock_probe_frontend);
+    ASSERT(mock_probe_state.fe0_calls == 1 && mock_probe_state.fe1_calls == 1,
+           "discovery probes both frontends");
+    ASSERT(ad.sys[0] == SYS_DVBS && ad.sys[1] == SYS_DVBS2 &&
+               ad.sys[2] == SYS_UNDEFINED,
+           "partial discovery populates only fe0 systems");
+
+    mock_probe_state.fail_fe1 = false;
+    dvb_probe_shared_frontends(&ad, 0, mock_probe_frontend);
+    ASSERT(mock_probe_state.fe0_calls == 1 && mock_probe_state.fe1_calls == 2,
+           "gap-fill skips already-probed fe0 and retries fe1");
+    ASSERT(ad.sys[0] == SYS_DVBS && ad.sys[1] == SYS_DVBS2 &&
+               ad.sys[2] == SYS_DVBT && ad.sys[3] == dvbt2,
+           "gap-fill merges newly probed fe1 systems into ad->sys");
+
+    dvb_probe_shared_frontends(&ad, 0, mock_probe_frontend);
+    ASSERT(mock_probe_state.fe0_calls == 1 && mock_probe_state.fe1_calls == 2,
+           "complete adapter does zero extra probes");
+
+    // 2. Both fail at discovery, both succeed at open: full union lands in ad->sys.
+    adapter both = {};
+    both.dvb_frontends = {{0, {}}, {1, {}}};
+    mock_probe_state = {true, true, 0, 0};
+    dvb_probe_shared_frontends(&both, 0, mock_probe_frontend);
+    ASSERT(both.sys[0] == SYS_UNDEFINED, "double EBUSY leaves ad->sys empty");
+    mock_probe_state.fail_fe0 = false;
+    mock_probe_state.fail_fe1 = false;
+    dvb_probe_shared_frontends(&both, 0, mock_probe_frontend);
+    ASSERT(both.sys[0] == SYS_DVBS && both.sys[2] == SYS_DVBT,
+           "open-time gap-fill recovers full union when both failed at boot");
+
+    // 3. Manual preset (-Y) is preserved across discovery and gap-fill.
+    adapter preset = {};
+    preset.dvb_frontends = {{0, {}}, {1, {}}};
+    preset.sys[0] = SYS_DVBS2;
+    preset.manual_sys = true;
+    mock_probe_state = {false, true, 0, 0};
+    dvb_probe_shared_frontends(&preset, 0, mock_probe_frontend);
+    mock_probe_state.fail_fe1 = false;
+    dvb_probe_shared_frontends(&preset, 0, mock_probe_frontend);
+    ASSERT(preset.sys[0] == SYS_DVBS2 && preset.sys[1] == SYS_UNDEFINED,
+           "manual_sys prevents discovery and gap-fill from widening ad->sys");
+    ASSERT(preset.dvb_frontends[1].sys[0] == SYS_DVBT,
+           "manual_sys still records per-frontend capabilities for switching");
+
+    // 4. Single-frontend adapter skips shared probing entirely.
+    adapter single = {};
+    single.dvb_frontends = {{0, {}}};
+    mock_probe_state = {false, false, 0, 0};
+    dvb_probe_shared_frontends(&single, 0, mock_probe_frontend);
+    ASSERT(mock_probe_state.fe0_calls == 0,
+           "single-frontend adapter does no shared probe");
+    return 0;
+}
+
+static struct {
+    int calls;
+    bool fail_fe0;
+    bool fail_fe1;
+    std::string last_path;
+} mock_open_state;
+
+static int mock_open_frontend(const char *path) {
+    ++mock_open_state.calls;
+    mock_open_state.last_path = path;
+    if (mock_open_state.fail_fe0 &&
+        std::string_view(path).ends_with("frontend0")) {
+        errno = EBUSY;
+        return -1;
+    }
+    if (mock_open_state.fail_fe1 &&
+        std::string_view(path).ends_with("frontend1")) {
+        errno = EBUSY;
+        return -1;
+    }
+    return open("/dev/null", O_RDWR);
+}
+
+int test_shared_frontend_select() {
+    struct FdGuard {
+        int &fd;
+        ~FdGuard() {
+            if (fd >= 0)
+                close(fd);
+        }
+    };
+    constexpr auto dvbt2 = static_cast<fe_delivery_system_t>(SYS_DVBT2);
+    adapter ad = {};
+    ad.id = 0;
+    ad.pa = 99;
+    ad.fn = 0;
+    ad.sock = -1;
+    ad.dmx_source = -1;
+    ad.dvb_frontends = {{0, {{SYS_DVBS, SYS_DVBS2}}}, {1, {{SYS_DVBT, dvbt2}}}};
+    FdGuard ad_fe_guard{ad.fe};
+
+    // Guard: not-open adapter (fe < 0) returns 0 without opening.
+    ad.fe = -1;
+    ad.active_frontend = -1;
+    mock_open_state = {};
+    ASSERT_EQUAL(dvb_select_frontend(&ad, dvbt2, mock_open_frontend), 0,
+                 "not-open adapter returns 0 so dvb_tune fails via fd check");
+    ASSERT_EQUAL(mock_open_state.calls, 0, "not-open guard opens no fd");
+
+    // Open on frontend 0; same-target and SYS_UNDEFINED are no-ops.
+    ad.fe = open("/dev/null", O_RDWR);
+    ASSERT(ad.fe >= 0, "need stand-in frontend fd");
+    ad.active_frontend = 0;
+    ad.tp.freq = 11362000;
+    ASSERT_EQUAL(dvb_select_frontend(&ad, SYS_DVBS2, mock_open_frontend), 0,
+                 "already on matching frontend is a no-op");
+    ASSERT_EQUAL(dvb_select_frontend(&ad, SYS_UNDEFINED, mock_open_frontend), 0,
+                 "SYS_UNDEFINED keeps current frontend");
+    ASSERT_EQUAL(mock_open_state.calls, 0, "no-op selection opens no fd");
+
+    // Unsupported delivery system returns -1 and clears tp.freq.
+    ASSERT_EQUAL(dvb_select_frontend(&ad, SYS_ATSC, mock_open_frontend), -1,
+                 "unsupported delsys returns -1");
+    ASSERT(ad.tp.freq.value_or(-1) == 0 && ad.active_frontend == 0 &&
+               ad.fe >= 0,
+           "unsupported delsys clears tp.freq while keeping open frontend");
+
+    // Switch 0 -> 1 updates active_frontend and resets cached LNB/DiSEqC state.
+    ad.old_diseqc = 1;
+    ad.old_hiband = 1;
+    ad.old_pol = 2;
+    ASSERT_EQUAL(dvb_select_frontend(&ad, dvbt2, mock_open_frontend), 0,
+                 "switch from fe0 to fe1 succeeds");
+    ASSERT(ad.active_frontend == 1 && ad.fe >= 0 && ad.dmx_source == -1 &&
+               ad.old_diseqc == -1 && ad.old_hiband == -1 && ad.old_pol == -1 &&
+               mock_open_state.last_path == "/dev/dvb/adapter99/frontend1",
+           "switch updates active_frontend, resets switch state, keeps dmx_source");
+
+    // Switch 1 -> 0 with dmx_source >= 0 updates dmx_source to target.
+    ad.dmx_source = 1;
+    ASSERT_EQUAL(dvb_select_frontend(&ad, SYS_DVBS, mock_open_frontend), 0,
+                 "switch back to fe0 succeeds");
+    ASSERT(ad.active_frontend == 0 && ad.dmx_source == 0,
+           "switch updates active dmx_source to target frontend");
+
+    // Target open fails, reopen previous succeeds: stays on fe0, clears tp.freq.
+    ad.tp.freq = 474000;
+    ad.force_close = 0;
+    mock_open_state = {0, false, true, ""};
+    ASSERT_EQUAL(dvb_select_frontend(&ad, dvbt2, mock_open_frontend), -1,
+                 "single open failure returns -1");
+    ASSERT(ad.fe >= 0 && ad.active_frontend == 0 &&
+               ad.tp.freq.value_or(-1) == 0 && ad.force_close == 0,
+           "single failure reopens previous fe and clears tp.freq");
+
+    // Double failure: both target and previous fail -> request_adapter_close.
+    ad.tp.freq = 474000;
+    mock_open_state = {0, true, true, ""};
+    ASSERT_EQUAL(dvb_select_frontend(&ad, dvbt2, mock_open_frontend), -1,
+                 "double open failure returns -1");
+    ASSERT(ad.fe == -1 && ad.active_frontend == -1 &&
+               ad.tp.freq.value_or(-1) == 0 && ad.force_close == 1,
+           "double failure clears state and requests adapter close");
+
+    // Failure with previous == -1 skips bogus frontend-1 reopen attempt.
+    ad.fe = open("/dev/null", O_RDWR);
+    ASSERT(ad.fe >= 0, "need stand-in fd for previous==-1 test");
+    ad.active_frontend = -1;
+    ad.tp.freq = 474000;
+    ad.force_close = 0;
+    mock_open_state = {0, false, true, ""};
+    ASSERT_EQUAL(dvb_select_frontend(&ad, dvbt2, mock_open_frontend), -1,
+                 "failure with previous==-1 returns -1");
+    ASSERT(mock_open_state.calls == 1 && ad.fe == -1 &&
+               ad.active_frontend == -1 && ad.tp.freq.value_or(-1) == 0 &&
+               ad.force_close == 1,
+           "previous==-1 failure never attempts frontend-1 reopen");
+
+    // Single-frontend guard fires even when fe is open and delsys mismatches.
+    adapter single = {};
+    single.dvb_frontends = {{0, {{SYS_DVBS}}}};
+    single.fe = open("/dev/null", O_RDWR);
+    ASSERT(single.fe >= 0, "need stand-in fd for single-frontend test");
+    FdGuard single_fe_guard{single.fe};
+    single.active_frontend = 0;
+    single.tp.freq = 474000;
+    mock_open_state = {};
+    ASSERT_EQUAL(dvb_select_frontend(&single, SYS_ATSC, mock_open_frontend), 0,
+                 "single-frontend adapter bypasses frontend selection");
+    ASSERT(mock_open_state.calls == 0 && single.tp.freq.value_or(0) == 474000,
+           "single-frontend guard skips selection without clearing tp.freq");
+
+    // dvb_tune integration: resets lock retry state on shared-frontend failure.
+    adapter *saved_a0 = a[0];
+    a[0] = &ad;
+    ad.enabled = 1;
+    ad.fe = -1;
+    ad.active_frontend = -1;
+    ad.lock_retry_armed = true;
+    ad.new_gs = 1;
+    ad.tp.sys = dvbt2;
+    ASSERT_EQUAL(dvb_tune(0, &ad.tp), -500,
+                 "dvb_tune returns -500 on not-open shared-frontend adapter");
+    ASSERT(!ad.lock_retry_armed && ad.new_gs == 0,
+           "dvb_tune clears retry state before failing on closed fd");
+
+    ad.fe = open("/dev/null", O_RDWR);
+    ASSERT(ad.fe >= 0, "need stand-in fd for dvb_tune unsupported delsys");
+    ad.active_frontend = 0;
+    ad.lock_retry_armed = true;
+    ad.new_gs = 1;
+    ad.tp.sys = SYS_ATSC;
+    ad.tp.freq = 474000;
+    ASSERT_EQUAL(dvb_tune(0, &ad.tp), -500,
+                 "dvb_tune returns -500 when frontend selection fails");
+    ASSERT(!ad.lock_retry_armed && ad.new_gs == 0 &&
+               ad.tp.freq.value_or(-1) == 0,
+           "dvb_tune clears retry state and tp.freq on selection failure");
+    a[0] = saved_a0;
+
+    // Lifecycle resets: dvb_close and failed dvb_open_device clear active_frontend.
+    ad.dmx = open("/dev/null", O_RDWR);
+    ASSERT(ad.dmx >= 0, "need stand-in dmx fd for dvb_close");
+    ad.active_frontend = 1;
+    ASSERT_EQUAL(dvb_close(&ad), 0, "dvb_close succeeds");
+    ASSERT(ad.dmx == -1 && ad.active_frontend == -1,
+           "dvb_close closes dmx and resets active_frontend");
+
+    close(ad.fe);
+    ad.fe = -1;
+    ad.active_frontend = 1;
+    ASSERT_EQUAL(dvb_open_device(&ad), 1,
+                 "dvb_open_device fails on missing adapter99");
+    ASSERT(ad.fe == -1 && ad.dvr == -1 && ad.active_frontend == -1,
+           "failed dvb_open_device resets active_frontend alongside fe/dvr");
     return 0;
 }
 
@@ -1042,6 +1338,10 @@ int main() {
 
     TEST_FUNC(test_shared_frontend_systems(),
               "test shared frontend delivery systems");
+    TEST_FUNC(test_shared_frontend_probe_gap_fill(),
+              "test shared frontend discovery and open-time gap-fill");
+    TEST_FUNC(test_shared_frontend_select(),
+              "test shared frontend selection guards and failure recovery");
     TEST_FUNC(test_detect_dvb_parameters_pids_bounds(),
               "test detect_dvb_parameters drops out-of-range pids");
     TEST_FUNC(test_detect_dvb_parameters_numeric_bounds(),

@@ -25,6 +25,9 @@
 #include "utils.h"
 #include "utils/ticks.h"
 #include <algorithm>
+#include <span>
+#include <string>
+#include <string_view>
 #include <type_traits>
 #include <unordered_map>
 #include <vector>
@@ -843,7 +846,10 @@ float get_db_snr_map(transponder *tp) {
 }
 
 #ifndef DISABLE_LINUXDVB
-fe_delivery_system_t dvb_delsys(int aid, int fd, fe_delivery_system_t *sys);
+static std::string dvb_dev_path(int pa, std::string_view kind, int index) {
+    return "/dev/dvb/adapter" + std::to_string(pa) + "/" + std::string(kind) +
+           std::to_string(index);
+}
 
 int dvb_frontend_for_system(const std::vector<dvb_frontend> &frontends,
                             int current, fe_delivery_system_t sys) {
@@ -861,43 +867,54 @@ int dvb_frontend_for_system(const std::vector<dvb_frontend> &frontends,
 
 void dvb_merge_frontend_systems(fe_delivery_system_t *systems,
                                 const dvb_frontend &frontend) {
+    std::span<fe_delivery_system_t, MAX_DELSYS> dest(systems, MAX_DELSYS);
     for (auto sys : frontend.sys) {
-        if (sys == SYS_UNDEFINED)
+        if (sys == SYS_UNDEFINED || std::ranges::find(dest, sys) != dest.end())
             continue;
-        int i = 0;
-        while (i < MAX_DELSYS && systems[i] != SYS_UNDEFINED &&
-               systems[i] != sys)
-            ++i;
-        if (i == MAX_DELSYS) {
+        auto slot = std::ranges::find(dest, SYS_UNDEFINED);
+        if (slot == dest.end()) {
             LOG("Too many delivery systems for shared frontend %d",
                 frontend.number);
             continue;
         }
-        systems[i] = sys;
+        *slot = sys;
     }
 }
 
+using dvb_frontend_probe_fn = void (*)(int aid, adapter *ad,
+                                       dvb_frontend &frontend);
+using dvb_frontend_open_fn = int (*)(const char *path);
+
 static void dvb_probe_frontend(int aid, adapter *ad, dvb_frontend &frontend) {
-    char path[100];
-    snprintf(path, sizeof(path), DEV_FRONTEND, ad->pa, frontend.number);
-    int fd = open(path, O_RDWR | O_NONBLOCK);
+    auto path = dvb_dev_path(ad->pa, "frontend", frontend.number);
+    int fd = open(path.c_str(), O_RDWR | O_NONBLOCK);
     if (fd < 0) {
-        LOG("Cannot probe %s: %s", path, strerror(errno));
+        LOG("Cannot probe %s: %s", path.c_str(), strerror(errno));
         return;
     }
     dvb_delsys(aid, fd, frontend.sys.data());
     close(fd);
 }
 
-static void dvb_probe_shared_frontends(adapter *ad) {
+void dvb_probe_shared_frontends(adapter *ad, int aid,
+                                dvb_frontend_probe_fn probe = dvb_probe_frontend) {
     if (ad->dvb_frontends.size() < 2)
         return;
-    for (auto &frontend : ad->dvb_frontends)
-        if (frontend.sys[0] == SYS_UNDEFINED)
-            dvb_probe_frontend(ad->id, ad, frontend);
+    for (auto &frontend : ad->dvb_frontends) {
+        if (frontend.sys[0] != SYS_UNDEFINED)
+            continue;
+        probe(aid, ad, frontend);
+        if (!ad->manual_sys)
+            dvb_merge_frontend_systems(ad->sys, frontend);
+    }
 }
 
-static int dvb_select_frontend(adapter *ad, fe_delivery_system_t sys) {
+static int open_dvb_frontend(const char *path) {
+    return open(path, O_RDWR | O_NONBLOCK);
+}
+
+int dvb_select_frontend(adapter *ad, fe_delivery_system_t sys,
+                        dvb_frontend_open_fn open_fe = open_dvb_frontend) {
     if (ad->dvb_frontends.size() < 2)
         return 0;
     if (ad->fe < 0)
@@ -907,27 +924,40 @@ static int dvb_select_frontend(adapter *ad, fe_delivery_system_t sys) {
     if (target < 0) {
         LOG("No frontend on adapter %d reports delivery system %d", ad->pa,
             sys);
+        ad->tp.freq = 0;
         return -1;
     }
-    if (target == ad->active_frontend && ad->fe >= 0)
+    if (target == ad->active_frontend)
         return 0;
     int previous = ad->active_frontend;
-    if (ad->fe >= 0)
-        close(ad->fe);
-    char path[100];
-    snprintf(path, sizeof(path), DEV_FRONTEND, ad->pa, target);
-    ad->fe = open(path, O_RDWR | O_NONBLOCK);
+    close(ad->fe);
+    ad->fe = -1;
+    // Closing the frontend drops LNB power; force switch resend on return.
+    ad->old_diseqc = -1;
+    ad->old_hiband = -1;
+    ad->old_pol = -1;
+    auto path = dvb_dev_path(ad->pa, "frontend", target);
+    ad->fe = open_fe(path.c_str());
     if (ad->fe < 0) {
-        LOG("Cannot switch to %s: %s", path, strerror(errno));
-        snprintf(path, sizeof(path), DEV_FRONTEND, ad->pa, previous);
-        ad->fe = open(path, O_RDWR | O_NONBLOCK);
+        LOG("Cannot switch to %s: %s", path.c_str(), strerror(errno));
+        ad->tp.freq = 0;
+        if (previous >= 0) {
+            path = dvb_dev_path(ad->pa, "frontend", previous);
+            ad->fe = open_fe(path.c_str());
+            if (ad->fe < 0)
+                LOG("Cannot reopen %s: %s", path.c_str(), strerror(errno));
+        }
         if (ad->fe < 0) {
-            LOG("Cannot reopen %s: %s", path, strerror(errno));
             ad->active_frontend = -1;
+            request_adapter_close(ad);
         }
         return -1;
     }
     ad->active_frontend = target;
+    if (ad->dmx_source >= 0) {
+        ad->dmx_source = target;
+        dvb_set_demux_source(ad);
+    }
     LOG("Adapter %d switched to frontend %d", ad->id, target);
     return 0;
 }
@@ -982,12 +1012,11 @@ int dvb_open_device(adapter *ad) {
     int demux = ad->demux_index();
     int use_demux = opts.use_demux_device == USE_DEMUX ||
                     opts.use_demux_device == USE_PES_FILTERS_AND_DEMUX;
-    dvb_probe_shared_frontends(ad);
+    dvb_probe_shared_frontends(ad, ad->id);
     LOG("trying to open [%d] adapter %d, frontend %d, demux %d", ad->id, ad->pa,
         ad->fn, demux);
     sprintf(buf, DEV_FRONTEND, ad->pa, ad->fn);
     ad->fe = open(buf, O_RDWR | O_NONBLOCK);
-    ad->active_frontend = ad->fn;
     if (use_demux)
         sprintf(buf, DEV_DEMUX, ad->pa, demux);
     else
@@ -1004,7 +1033,19 @@ int dvb_open_device(adapter *ad) {
         if (ad->dvr >= 0)
             close(ad->dvr);
         ad->fe = ad->dvr = -1;
+        ad->active_frontend = -1;
         return 1;
+    }
+    ad->active_frontend = ad->fn;
+    if (ad->dvb_frontends.size() >= 2) {
+        for (auto &frontend : ad->dvb_frontends)
+            if (frontend.number == ad->fn && frontend.sys[0] == SYS_UNDEFINED) {
+                dvb_delsys(ad->id, ad->fe, frontend.sys.data());
+                if (!ad->manual_sys)
+                    dvb_merge_frontend_systems(ad->sys, frontend);
+            }
+        if (ad->dmx_source >= 0)
+            ad->dmx_source = ad->fn;
     }
     ad->type = ADAPTER_DVB;
     ad->dmx = -1;
@@ -1373,12 +1414,12 @@ int dvb_tune(int aid, transponder *tp) {
 
     if (!ad)
         return -500;
-    if (dvb_select_frontend(ad, tp->sys.value_or(SYS_UNDEFINED)) < 0)
-        return -500;
     // A retune may fix v5 stats: re-probe the signal path (TVH).
     ad->new_gs = 0;
     ad->lock_retry_armed = false;
     ad->lock_retries = 0;
+    if (dvb_select_frontend(ad, tp->sys.value_or(SYS_UNDEFINED)) < 0)
+        return -500;
     fd_frontend = ad->fe;
     bclear = getTick();
     if (fd_frontend < 0)
@@ -2521,12 +2562,14 @@ int dvb_close(adapter *ad) {
     if (ad->dmx >= 0)
         close(ad->dmx);
     ad->dmx = -1;
+    ad->active_frontend = -1;
     return 0;
 }
 
-static bool same_dvb_device(const char *first, const char *second) {
+static bool same_dvb_device(const std::string &first,
+                            const std::string &second) {
     struct stat sa{}, sb{};
-    if (stat(first, &sa) || stat(second, &sb))
+    if (stat(first.c_str(), &sa) || stat(second.c_str(), &sb))
         return false;
     if (S_ISCHR(sa.st_mode) && S_ISCHR(sb.st_mode))
         return sa.st_rdev == sb.st_rdev;
@@ -2543,8 +2586,8 @@ void find_dvb_adapter() {
         LOG("DVB device detection disabled");
         return;
     }
-    for (i = 0; i < MAX_ADAPTERS; i++)
-        for (j = 0; j < MAX_ADAPTERS; j++) {
+    for (i = 0; i < MAX_ADAPTERS && na < MAX_ADAPTERS; i++)
+        for (j = 0; j < MAX_ADAPTERS && na < MAX_ADAPTERS; j++) {
             cnt = 0;
             int dmx_idx = demux_index_for_frontend(j);
             sprintf(buf, DEV_FRONTEND, i, j);
@@ -2568,41 +2611,32 @@ void find_dvb_adapter() {
                 continue;
             }
 
+            int device = dmx_idx;
             if (has_fe && cnt == 1 && j > 0) {
-                char demux[100], dvr[100];
-                snprintf(demux, sizeof(demux), DEV_DEMUX, i,
-                         demux_index_for_frontend(0));
-                snprintf(dvr, sizeof(dvr), DEV_DVR, i,
-                         demux_index_for_frontend(0));
-                if (!access(demux, R_OK) && !access(dvr, R_OK))
+                int base_dmx = demux_index_for_frontend(0);
+                if (!access(dvb_dev_path(i, "demux", base_dmx).c_str(), R_OK) &&
+                    !access(dvb_dev_path(i, "dvr", base_dmx).c_str(), R_OK)) {
+                    device = base_dmx;
                     cnt = 3;
+                }
             }
 
             if (cnt == 3) {
-                int device = dmx_idx;
-                char demux[100], dvr[100];
-                snprintf(demux, sizeof(demux), DEV_DEMUX, i, device);
-                snprintf(dvr, sizeof(dvr), DEV_DVR, i, device);
-                if (access(demux, R_OK) || access(dvr, R_OK))
-                    device = demux_index_for_frontend(0);
-                snprintf(demux, sizeof(demux), DEV_DEMUX, i, device);
-                snprintf(dvr, sizeof(dvr), DEV_DVR, i, device);
+                auto demux = dvb_dev_path(i, "demux", device);
+                auto dvr = dvb_dev_path(i, "dvr", device);
                 bool shared = false;
                 for (int k = 0; k < na; ++k) {
                     adapter *existing = get_adapter_slot(k);
                     if (!existing || existing->pa != i)
                         continue;
-                    char other_demux[100], other_dvr[100];
-                    snprintf(other_demux, sizeof(other_demux), DEV_DEMUX, i,
-                             existing->demux_index());
-                    snprintf(other_dvr, sizeof(other_dvr), DEV_DVR, i,
-                             existing->demux_index());
-                    if (same_dvb_device(demux, other_demux) &&
-                        same_dvb_device(dvr, other_dvr)) {
+                    int other = existing->demux_index();
+                    if (same_dvb_device(demux,
+                                        dvb_dev_path(i, "demux", other)) &&
+                        same_dvb_device(dvr, dvb_dev_path(i, "dvr", other))) {
                         existing->dvb_frontends.push_back({j, {}});
                         LOG("Frontend %d on adapter %d shares demux and DVR "
                             "with tuner %d",
-                            j, i, existing->id);
+                            j, i, k);
                         shared = true;
                         break;
                     }
@@ -2655,8 +2689,6 @@ void find_dvb_adapter() {
 
                 na++;
                 a_count = na; // update adapter counter
-                if (na == MAX_ADAPTERS)
-                    return;
             } else if (has_fe && opts.demux_offset > 0) {
                 LOG("adapter %d frontend %d skipped: shifted demux%d/dvr%d "
                     "not accessible (--demux-offset %d)",
@@ -2665,14 +2697,8 @@ void find_dvb_adapter() {
         }
     for (int k = 0; k < na; ++k) {
         ad = get_adapter_slot(k);
-        if (!ad || ad->dvb_frontends.size() < 2)
-            continue;
-        bool manual = ad->sys[0] != SYS_UNDEFINED;
-        for (auto &frontend : ad->dvb_frontends) {
-            dvb_probe_frontend(k, ad, frontend);
-            if (!manual)
-                dvb_merge_frontend_systems(ad->sys, frontend);
-        }
+        if (ad && ad->dvb_frontends.size() >= 2)
+            dvb_probe_shared_frontends(ad, k);
     }
     for (; na < MAX_ADAPTERS; na++)
         if ((ad = get_adapter_slot(na)))

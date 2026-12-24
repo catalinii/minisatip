@@ -88,8 +88,10 @@ struct struct_adapter {
     char type; // available on the system
     int fe = -1, dmx, dvr = -1;
     int pa, fn; // fn owns the demux/DVR nodes; active_frontend is the open fe
+    // Mutated at discovery or under ad->mutex during dvb_open_device.
     std::vector<dvb_frontend> dvb_frontends;
     int active_frontend = -1;
+    bool manual_sys = false;
     // flags
 
     char slow_dev;

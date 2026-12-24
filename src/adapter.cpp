@@ -448,6 +448,7 @@ int close_adapter(int na) {
         ad->ca_mask = 0;
     }
     ad->fe = -1;
+    ad->active_frontend = -1;
     ad->dvr = -1;
     ad->strength = 0;
     ad->snr = 0;
@@ -1317,18 +1318,23 @@ int compare_tunning_parameters(int aid, transponder *tp) {
     if (!ad)
         return -1;
 
-    LOGM("new parameters: f:%d, plp/isi:%d, diseqc:%d, pol:%d, sr:%d, mtype:%d",
+    auto tp_sys = tp->sys.value_or(SYS_UNDEFINED);
+    auto ad_sys = ad->tp.sys.value_or(SYS_UNDEFINED);
+    LOGM("new parameters: f:%d, plp/isi:%d, diseqc:%d, pol:%d, sr:%d, "
+         "mtype:%d, sys:%d",
          tp->freq.value_or(0), tp->plp_isi.value_or(-1), tp->diseqc.value_or(0),
-         tp->pol.value_or(0), tp->sr.value_or(0), tp->mtype.value_or(QAM_AUTO));
-    LOGM("old parameters: f:%d, plp/isi:%d, diseqc:%d, pol:%d, sr:%d, mtype:%d",
+         tp->pol.value_or(0), tp->sr.value_or(0), tp->mtype.value_or(QAM_AUTO),
+         tp_sys);
+    LOGM("old parameters: f:%d, plp/isi:%d, diseqc:%d, pol:%d, sr:%d, "
+         "mtype:%d, sys:%d",
          ad->tp.freq.value_or(0), ad->tp.plp_isi.value_or(-1),
          ad->tp.diseqc.value_or(0), ad->tp.pol.value_or(0),
-         ad->tp.sr.value_or(0), ad->tp.mtype.value_or(QAM_AUTO));
+         ad->tp.sr.value_or(0), ad->tp.mtype.value_or(QAM_AUTO), ad_sys);
     if ((abs(tp->freq.value_or(0) - ad->tp.freq.value_or(0)) > 1000) ||
         tp->plp_isi != ad->tp.plp_isi ||
-        get_absolute_source_for_adapter(aid, tp->diseqc.value_or(0),
-                                        tp->sys.value_or(SYS_UNDEFINED)) !=
+        get_absolute_source_for_adapter(aid, tp->diseqc.value_or(0), tp_sys) !=
             ad->tp.diseqc ||
+        (tp_sys != SYS_UNDEFINED && tp_sys != ad_sys) ||
         (tp->pol.value_or(0) > 0 && tp->pol != ad->tp.pol) ||
         (tp->sr.value_or(0) > 1000 && ad->tp.sr.value_or(0) > 1000 &&
          tp->sr != ad->tp.sr) ||
@@ -2106,6 +2112,7 @@ void set_adapters_delsys(char *o) {
 
         ad = get_or_alloc_adapter(a_id);
         ad->sys[0] = ds;
+        ad->manual_sys = ds != SYS_UNDEFINED;
 
         if (ad->sys[0] == SYS_DVBS2)
             ad->sys[1] = SYS_DVBS;
