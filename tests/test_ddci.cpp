@@ -4130,6 +4130,7 @@ int test_ddci_cat_tdt_single_owner_handover() {
     create_adapter(&a2, 2);
     a1.transponder_id = 101;
     a2.transponder_id = 202;
+    a2.cat_filter = -1;
     emm_fixture(&d, &ca, f);
     d.max_channels = 3;
 
@@ -4176,7 +4177,12 @@ int test_ddci_cat_tdt_single_owner_handover() {
            "ddpid 20 stays while sibling p1b runs");
 
     // Closing last PMT on ad 1 atomically promotes ad 2 onto ddpid 1 and 20.
+    int updates = a2.pids_updates;
     ddci_del_pmt(&a1, p1b);
+    ASSERT(a2.update_pending && a2.pids_updates == updates,
+           "the departing thread ran the promoted adapter's PID update");
+    ASSERT(!find_pid(2, 1) && !find_pid(2, 20),
+           "the departing thread modified the promoted adapter's PIDs");
     ASSERT(d.has_cat_owner && d.cat_owner == 2, "ad 2 promoted to owner");
     ASSERT_EQUAL(d.cat_processed, 0, "cat_processed reset for new owner");
     ASSERT_EQUAL(d.tid, 202, "PAT TSID follows promoted ad 2");
@@ -4185,13 +4191,45 @@ int test_ddci_cat_tdt_single_owner_handover() {
            "promoted ad 2 feeds the generated CAT");
     ASSERT(get_pid_mapping_allddci(2, 20, &dpid) == 0 && dpid == 20,
            "promoted ad 2 holds ddpid 20");
+    run_pending_update(&a2);
+    ASSERT(!a2.update_pending && a2.cat_users == 1 && get_filter(a2.cat_filter),
+           "CAT subscription missing");
+    for (int pid : {1, 20}) {
+        SPid *p = find_pid(2, pid);
+        ASSERT(p && p->flags == PID_STATE_ACTIVE && p->has_stream(DDCI_SID),
+               "promoted adapter did not subscribe to CAT/TDT");
+    }
     f->adapter = 2;
     ddci_feed_cat(emm_cat, sizeof(emm_cat), &d);
     ASSERT(get_pid_mapping_allddci(2, 48) != -1, "promoted ad 2 EMM mapped");
 
     ddci_del_pmt(&a2, p2);
     ASSERT(!d.has_cat_owner, "owner cleared when last adapter leaves");
+    release_cat_filter(&a2);
     ASSERT(d.mapping.empty(), "all mappings released");
+    emm_fixture_reset();
+    return 0;
+}
+
+// A queued handover can outlive the promoted adapter's last service.
+int test_ddci_cancelled_handover() {
+    ddci_device_t d{};
+    ca_device_t ca{};
+    adapter a0{}, a1{}, a2{};
+    create_adapter(&a0, 0);
+    create_adapter(&a1, 1);
+    create_adapter(&a2, 2);
+    emm_fixture(&d, &ca, new SFilter());
+    SPMT *p1 = create_pmt(1, 3500, 3501, 3502, 0x100, 0x100);
+    SPMT *p2 = create_pmt(2, 3600, 3601, 3602, 0x100, 0x100);
+    ASSERT_EQUAL(ddci_process_pmt(&a1, p1, 0), TABLES_RESULT_OK, "owner");
+    ASSERT_EQUAL(ddci_process_pmt(&a2, p2, 0), TABLES_RESULT_OK, "secondary");
+    ddci_del_pmt(&a1, p1);
+    ASSERT(a2.update_pending, "missing handover");
+    ddci_del_pmt(&a2, p2);
+    run_pending_update(&a2);
+    ASSERT(!find_pid(2, 1) && !find_pid(2, 20) && !a2.cat_users,
+           "an obsolete handover restored CAT/TDT");
     emm_fixture_reset();
     return 0;
 }
@@ -4404,6 +4442,8 @@ int main() {
               "testing failed PID map does not poison d->mapping");
     TEST_FUNC(test_process_cat_bounds_and_invalid_pids(),
               "testing CAT bounds and invalid EMM PID filtering");
+    TEST_FUNC(test_ddci_cancelled_handover(),
+              "testing cancellation of a pending CAT handover");
     TEST_FUNC(test_ddci_cat_owner_after_empty_device(),
               "testing a new CAT/TDT owner after the device empties");
     TEST_FUNC(test_ddci_open_resets_cat_owner(),

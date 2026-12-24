@@ -111,9 +111,8 @@ struct struct_adapter {
     int adapter_timeout;
     std::string adapter_name;
     char flush;
-    // DDCI also runs update_pids() from other adapters' threads; a call that
-    // meets a running pass leaves update_pending for this adapter's thread
-    std::atomic<char> updating_pids{0};
+    // The adapter thread drains deferred updates and DDCI ownership changes.
+    std::atomic<bool> updating_pids{false};
     std::atomic<bool> update_pending{false};
     int pids_updates;
     // Monotonic source for SPid.order on this adapter, atomic so
