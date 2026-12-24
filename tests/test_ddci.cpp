@@ -1722,6 +1722,10 @@ int test_create_sdt_with_real_data() {
     copy32(b, 0, crc_32(section, b - section));
     b += 4;
 
+    section[5] &= 0xfe;
+    process_sdt(0, section, static_cast<int>(b - section), &ad);
+    ASSERT(!get_pmt(pmt_id1)->has_sdt, "next SDT updated the service");
+    section[5] |= 1;
     ASSERT(process_sdt(0, section, static_cast<int>(b - section), &ad) == 0,
            "process_sdt failed");
 

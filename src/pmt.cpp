@@ -2179,6 +2179,9 @@ void cat_filter_users(int aid, int delta) {
 }
 
 int process_pat(int filter, unsigned char *b, int len, void *opaque) {
+    if (len < 12 || b[0] != 0 || !(b[5] & 1))
+        return 0;
+
     int pat_len = 0, i, tid = 0, pid, sid, ver;
     adapter *ad = (adapter *)opaque;
     uint8_t new_filter[FILTER_SIZE], new_mask[FILTER_SIZE];
@@ -2190,9 +2193,6 @@ int process_pat(int filter, unsigned char *b, int len, void *opaque) {
     //%02X %02X %02X %02X %02X", tid, ad ? ad->transponder_id : -1, ver, ad
     //? ad->pat_ver : -1, pat_len, b[0], b[1], b[2], b[3], b[4], b[5], b[6],
     // b[7]);
-    if (b[0] != 0)
-        return 0;
-
     if (!ad->enabled)
         LOG_AND_RETURN(0, "Adapter %d no longer enabled, not processing PAT",
                        ad->id);
@@ -2439,7 +2439,7 @@ size_t pmt_add_stream_pid(SPMT *pmt, int pid, uint8_t type, bool is_audio,
     return pmt->stream_pids.size() - 1;
 }
 
-int process_pmt(int filter, unsigned char *b, int, void *opaque) {
+int process_pmt(int filter, unsigned char *b, int len, void *opaque) {
     int pi_len = 0, isAC3, pmt_len = 0, i, es_len, ver, pcr_pid = 0;
     unsigned char *pmt_b, *pi;
     int pid, spid, sid;
@@ -2449,7 +2449,7 @@ int process_pmt(int filter, unsigned char *b, int, void *opaque) {
     adapter *ad = NULL;
     SPMT *pmt = (SPMT *)opaque;
 
-    if (b[0] != 2)
+    if (len < 16 || b[0] != 2 || !(b[5] & 1))
         return 0;
 
     f = get_filter(filter);
@@ -2589,12 +2589,12 @@ int process_pmt(int filter, unsigned char *b, int, void *opaque) {
     return 0;
 }
 
-int process_sdt(int, unsigned char *sdt, int, void *opaque) {
+int process_sdt(int, unsigned char *sdt, int len, void *opaque) {
     int i, j, tsid, sdt_len, sid, desc_loop_len, desc_len, status;
     SPMT *pmt;
     unsigned char *b;
 
-    if (sdt[0] != 0x42)
+    if (len < 15 || sdt[0] != 0x42 || !(sdt[5] & 1))
         return 0;
 
     adapter *ad = (adapter *)opaque;

@@ -875,18 +875,17 @@ int test_emm_update_during_other_pass() {
     return 0;
 }
 
-static int cat_crc(uint8_t *b, int len) {
+static int psi_crc(uint8_t *b, int len) {
     copy32(b, len - 4, crc_32(b, len - 4));
     return len;
 }
 
-// A TS packet of pid 1 with PSI bytes, stuffed with 0xFF
-static void cat_packet(uint8_t *ts, bool unit_start, int cc, const uint8_t *d,
-                       int n) {
+// A TS packet starting a PSI section, stuffed with 0xFF.
+static void psi_packet(uint8_t *ts, int pid, int cc, const uint8_t *d, int n) {
     memset(ts, 0xFF, DVB_FRAME);
     ts[0] = 0x47;
-    ts[1] = unit_start ? 0x40 : 0x00;
-    ts[2] = 0x01;
+    ts[1] = static_cast<uint8_t>(0x40 | (pid >> 8));
+    ts[2] = static_cast<uint8_t>(pid);
     ts[3] = static_cast<uint8_t>(0x10 | (cc & 0x0F));
     memcpy(ts + 4, d, static_cast<size_t>(n));
 }
@@ -912,31 +911,31 @@ int test_cat_sections_in_packets() {
     int old_pid[] = {1541}, pid0[] = {1600}, pid1[] = {1700}, last[] = {1900};
 
     psi[0] = 0; // pointer field
-    int n = 1 + cat_crc(psi + 1, build_cat(psi + 1, 1, caids, old_pid, 1));
-    cat_packet(buf, true, 0, psi, n);
+    int n = 1 + psi_crc(psi + 1, build_cat(psi + 1, 1, caids, old_pid, 1));
+    psi_packet(buf, 1, 0, psi, n);
     ad.rlen = DVB_FRAME;
     pmt_process_stream(&ad);
     ASSERT(has_sid(&ad, 1541, 0), "the CAT in one packet was not read");
 
-    n = 1 + cat_crc(psi + 1, build_cat(psi + 1, 2, caids, pid0, 1, 0, 1));
-    n += cat_crc(psi + n, build_cat(psi + n, 2, caids, pid1, 1, 1, 1));
-    cat_packet(buf, true, 1, psi, n);
+    n = 1 + psi_crc(psi + 1, build_cat(psi + 1, 2, caids, pid0, 1, 0, 1));
+    n += psi_crc(psi + n, build_cat(psi + n, 2, caids, pid1, 1, 1, 1));
+    psi_packet(buf, 1, 1, psi, n);
     pmt_process_stream(&ad);
     ASSERT(has_sid(&ad, 1600, 0) && has_sid(&ad, 1700, 0),
            "a section after the first one in a packet was lost");
     ASSERT(!find_pid(ad.id, 1541), "version 1 stayed");
 
     // Section 0 ends in the second packet, before the pointer target
-    int len = cat_crc(sec, build_cat(sec, 3, caids, pids, 35, 0, 1));
+    int len = psi_crc(sec, build_cat(sec, 3, caids, pids, 35, 0, 1));
     int first = DVB_FRAME - 5, tail = len - first;
     psi[0] = 0;
     memcpy(psi + 1, sec, static_cast<size_t>(first));
-    cat_packet(buf, true, 2, psi, 1 + first);
+    psi_packet(buf, 1, 2, psi, 1 + first);
     psi[0] = static_cast<uint8_t>(tail);
     memcpy(psi + 1, sec + first, static_cast<size_t>(tail));
     n = 1 + tail;
-    n += cat_crc(psi + n, build_cat(psi + n, 3, caids, last, 1, 1, 1));
-    cat_packet(buf + DVB_FRAME, true, 3, psi, n);
+    n += psi_crc(psi + n, build_cat(psi + n, 3, caids, last, 1, 1, 1));
+    psi_packet(buf + DVB_FRAME, 1, 3, psi, n);
     ad.rlen = 2 * DVB_FRAME;
     pmt_process_stream(&ad);
     ASSERT(has_sid(&ad, 1800, 0) && has_sid(&ad, 1834, 0),
@@ -1048,6 +1047,8 @@ static int check_pat_drop_releases_ca(int adapter_type) {
     del_ca(&fake_ca_op);
     // Only the PMTs created above are left in pmts[] at this point.
     pmts.destroy_all();
+    filters.destroy_all();
+    a[0] = nullptr;
     return 0;
 }
 
@@ -1055,6 +1056,67 @@ int test_pat_drop_releases_ca() {
     if (check_pat_drop_releases_ca(ADAPTER_DVB))
         return 1;
     return check_pat_drop_releases_ca(ADAPTER_CI);
+}
+
+// A next table can share a packet with the current one.
+int test_current_and_next_psi() {
+    adapter ad{};
+    ad.enabled = 1;
+    ad.pat_filter = ad.sdt_filter = ad.cat_filter = -1;
+    a[0] = &ad;
+    auto scan = opts.pmt_scan;
+    opts.pmt_scan = 1;
+    for (int pid : {0, 1000, 3000})
+        mark_pid_add(1, ad.id, pid);
+    pmt_tune(&ad);
+    update_pids(ad.id);
+
+    uint8_t ts[DVB_FRAME];
+    ad.buf = ts;
+    ad.rlen = DVB_FRAME;
+    auto send = [&](int pid, auto build, int current) {
+        uint8_t psi[DVB_FRAME]{};
+        int n = 1; // pointer_field
+        for (int ver = current; ver <= 2; ++ver) {
+            uint8_t *b = psi + n;
+            int len = build(b, ver);
+            if (ver != current)
+                b[5] &= 0xfe;
+            n += psi_crc(b, len);
+        }
+        psi_packet(ts, pid, current, psi, n);
+        pmt_process_stream(&ad);
+    };
+    auto pat = [](uint8_t *b, int ver) {
+        int sid = ver == 1 ? 10 : 11, pid = ver == 1 ? 1000 : 1001;
+        return build_pat(b, 100, ver, &sid, &pid, 1);
+    };
+    auto pmt = [](uint8_t *b, int ver) {
+        int video = ver == 1 ? 3000 : 3001, type = 0x1b;
+        return build_pmt(b, 10, ver, video, 0, 0, &type, &video, 1);
+    };
+
+    send(0, pat, 1);
+    ASSERT(ad.pat_ver == 1 && !find_pid(ad.id, 1001), "next PAT applied");
+    send(1000, pmt, 1);
+    SPMT *service = ad.active_pmts == 1 ? get_pmt(ad.active_pmt[0]) : nullptr;
+    ASSERT(service && service->version == 1 &&
+               service->stream_pids.size() == 1 &&
+               service->stream_pids[0].pid == 3000,
+           "next PMT replaced the active video PID");
+
+    send(1000, pmt, 2);
+    ASSERT(service->version == 2 && service->stream_pids.size() == 1 &&
+               service->stream_pids[0].pid == 3001,
+           "current PMT was skipped");
+    send(0, pat, 2);
+    ASSERT(ad.pat_ver == 2 && find_pid(ad.id, 1001), "current PAT was skipped");
+
+    opts.pmt_scan = scan;
+    pmts.destroy_all();
+    filters.destroy_all();
+    a[0] = nullptr;
+    return 0;
 }
 
 // A revived PMT must get its fresh filter handed over, or start_pmt fails
@@ -4450,6 +4512,7 @@ int main() {
     TEST_FUNC(test_cat_filter_on_demand(), "testing the on-demand CAT filter")
     TEST_FUNC(test_pat_drop_releases_ca(),
               "testing that PMTs missing from the PAT release their CA slot")
+    TEST_FUNC(test_current_and_next_psi(), "testing current and next PAT/PMT")
     TEST_FUNC(test_revived_cached_pmt_gets_its_filter(),
               "testing that a revived cached PMT is given its new filter")
     TEST_FUNC(test_pmt_starts_only_with_pmt_pid(),
