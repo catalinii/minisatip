@@ -67,6 +67,7 @@ extern int dvb_select_frontend(adapter *ad, fe_delivery_system_t sys,
                                dvb_frontend_open_fn open_fe);
 extern int dvb_open_device(adapter *ad);
 extern int dvb_close(adapter *ad);
+extern int dvb_open_frontends(adapter *ad, dvb_frontend_open_fn open_fe);
 
 int test_shared_frontend_systems() {
     constexpr auto dvbt2 = static_cast<fe_delivery_system_t>(SYS_DVBT2);
@@ -205,6 +206,7 @@ static struct {
     bool fail_fe0;
     bool fail_fe1;
     std::string last_path;
+    int last_fd = -1;
 } mock_open_state;
 
 static int mock_open_frontend(const char *path) {
@@ -220,7 +222,8 @@ static int mock_open_frontend(const char *path) {
         errno = EBUSY;
         return -1;
     }
-    return open("/dev/null", O_RDWR);
+    mock_open_state.last_fd = open("/dev/null", O_RDWR);
+    return mock_open_state.last_fd;
 }
 
 int test_shared_frontend_select() {
@@ -294,14 +297,17 @@ int test_shared_frontend_select() {
     close(ad.dvb_frontends[1].fd);
     ad.dvb_frontends[1].fd = -1;
     ad.tp.freq = 474000;
+    ad.dmx_source = 0;
     mock_open_state = {};
     ASSERT_EQUAL(dvb_select_frontend(&ad, dvbt2, mock_open_frontend), 0,
                  "fallback switch to unheld fe1 succeeds");
     ASSERT(ad.active_frontend == 1 && ad.fe == ad.dvb_frontends[1].fd &&
                ad.fe >= 0 && ad.dvb_frontends[0].fd == -1 &&
                ad.old_diseqc == -1 && ad.old_hiband == -1 &&
-               ad.old_pol == -1 && mock_open_state.calls == 1,
-           "fallback opens target, closes current, resets LNB cache");
+               ad.old_pol == -1 && mock_open_state.calls == 1 &&
+               mock_open_state.last_path == "/dev/dvb/adapter99/frontend1" &&
+               ad.dmx_source == 1,
+           "fallback opens target, closes current, resets LNB, retargets dmx");
 
     // Fallback single failure: target fails, reopen previous succeeds.
     ad.dvb_frontends[0].fd = -1;
@@ -311,7 +317,7 @@ int test_shared_frontend_select() {
     ASSERT_EQUAL(dvb_select_frontend(&ad, SYS_DVBS, mock_open_frontend), -1,
                  "single open failure returns -1");
     ASSERT(ad.fe >= 0 && ad.fe == ad.dvb_frontends[1].fd &&
-               ad.active_frontend == 1 &&
+               ad.active_frontend == 1 && mock_open_state.calls == 2 &&
                ad.tp.freq.value_or(-1) == 0 && ad.force_close == 0,
            "single failure reopens previous fe and clears tp.freq");
 
@@ -322,6 +328,7 @@ int test_shared_frontend_select() {
                  "double open failure returns -1");
     ASSERT(ad.fe == -1 && ad.active_frontend == -1 &&
                ad.dvb_frontends[0].fd == -1 && ad.dvb_frontends[1].fd == -1 &&
+               mock_open_state.calls == 2 &&
                ad.tp.freq.value_or(-1) == 0 && ad.force_close == 1,
            "double failure clears state and requests adapter close");
 
@@ -382,6 +389,8 @@ int test_shared_frontend_select() {
            "dvb_tune clears retry state and tp.freq on selection failure");
     a[0] = saved_a0;
 
+    close(ad.fe);
+    ad.fe = -1;
     // Lifecycle resets: dvb_close and failed dvb_open_device clear state.
     ad.dvb_frontends[0].fd = open("/dev/null", O_RDWR);
     ad.dvb_frontends[1].fd = open("/dev/null", O_RDWR);
@@ -391,9 +400,13 @@ int test_shared_frontend_select() {
     ad.dmx = open("/dev/null", O_RDWR);
     ASSERT(ad.dmx >= 0, "need stand-in dmx fd for dvb_close");
     ad.active_frontend = 1;
+    int saved_fe0 = ad.dvb_frontends[0].fd;
+    int saved_fe1 = ad.dvb_frontends[1].fd;
     ASSERT_EQUAL(dvb_close(&ad), 0, "dvb_close succeeds");
     ASSERT(ad.dmx == -1 && ad.fe == -1 && ad.active_frontend == -1 &&
-               ad.dvb_frontends[0].fd == -1 && ad.dvb_frontends[1].fd == -1,
+               ad.dvb_frontends[0].fd == -1 && ad.dvb_frontends[1].fd == -1 &&
+               fcntl(saved_fe0, F_GETFD) == -1 && errno == EBADF &&
+               fcntl(saved_fe1, F_GETFD) == -1 && errno == EBADF,
            "dvb_close closes dmx and all frontend fds, resets state");
 
     ad.active_frontend = 1;
@@ -402,6 +415,46 @@ int test_shared_frontend_select() {
     ASSERT(ad.fe == -1 && ad.dvr == -1 && ad.active_frontend == -1 &&
                ad.dvb_frontends[0].fd == -1 && ad.dvb_frontends[1].fd == -1,
            "failed dvb_open_device resets fds and active_frontend");
+    return 0;
+}
+
+int test_dvb_open_frontends_partial_failure() {
+    adapter ad = {};
+    ad.dmx = -1;
+    ad.pa = 99;
+    ad.fn = 0;
+    ad.dvb_frontends = {{0, {{SYS_DVBS}}}, {1, {{SYS_DVBT}}}};
+
+    // Both open: fds stored, ad->fe aliases the primary (fn) frontend.
+    mock_open_state = {};
+    ASSERT_EQUAL(dvb_open_frontends(&ad, mock_open_frontend), 0,
+                 "open_frontends succeeds when both frontends open");
+    ASSERT(ad.dvb_frontends[0].fd >= 0 && ad.dvb_frontends[1].fd >= 0 &&
+               ad.fe == ad.dvb_frontends[0].fd,
+           "open_frontends stores fds and aliases primary into ad->fe");
+    ASSERT_EQUAL(dvb_close(&ad), 0, "dvb_close after open_frontends");
+    ASSERT(ad.fe == -1 && ad.dvb_frontends[0].fd == -1 &&
+               ad.dvb_frontends[1].fd == -1,
+           "dvb_close releases frontends opened by open_frontends");
+
+    // Secondary fails: adapter still opens on the primary frontend.
+    mock_open_state = {0, false, true, ""};
+    ASSERT_EQUAL(dvb_open_frontends(&ad, mock_open_frontend), 0,
+                 "open_frontends tolerates secondary frontend failure");
+    ASSERT(ad.fe == ad.dvb_frontends[0].fd && ad.fe >= 0 &&
+               ad.dvb_frontends[1].fd == -1,
+           "secondary failure leaves fd=-1 and primary aliased");
+    ASSERT_EQUAL(dvb_close(&ad), 0, "dvb_close after partial open");
+
+    // Primary fails after secondary opened: opened fd must be closed.
+    mock_open_state = {0, true, false, ""};
+    ASSERT_EQUAL(dvb_open_frontends(&ad, mock_open_frontend), 1,
+                 "open_frontends fails when primary frontend fails");
+    int orphan = mock_open_state.last_fd;
+    ASSERT(ad.fe == -1 && ad.dvb_frontends[0].fd == -1 &&
+               ad.dvb_frontends[1].fd == -1 && orphan >= 0 &&
+               fcntl(orphan, F_GETFD) == -1 && errno == EBADF,
+           "primary failure closes the already-opened secondary fd");
     return 0;
 }
 
@@ -1369,6 +1422,8 @@ int main() {
               "test shared frontend discovery and open-time gap-fill");
     TEST_FUNC(test_shared_frontend_select(),
               "test shared frontend selection guards and failure recovery");
+    TEST_FUNC(test_dvb_open_frontends_partial_failure(),
+              "test dvb_open_frontends opens all and cleans up on failure");
     TEST_FUNC(test_detect_dvb_parameters_pids_bounds(),
               "test detect_dvb_parameters drops out-of-range pids");
     TEST_FUNC(test_detect_dvb_parameters_numeric_bounds(),

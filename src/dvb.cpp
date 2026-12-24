@@ -913,6 +913,42 @@ static int open_dvb_frontend(const char *path) {
     return open(path, O_RDWR | O_NONBLOCK);
 }
 
+static void dvb_close_frontends(adapter *ad) {
+    bool fe_stored = false;
+    for (auto &frontend : ad->dvb_frontends) {
+        if (frontend.fd == ad->fe)
+            fe_stored = true;
+        if (frontend.fd >= 0)
+            close(frontend.fd);
+        frontend.fd = -1;
+    }
+    if (!fe_stored && ad->fe >= 0)
+        close(ad->fe);
+    ad->fe = -1;
+}
+
+int dvb_open_frontends(adapter *ad,
+                       dvb_frontend_open_fn open_fe = open_dvb_frontend) {
+    ad->fe = -1;
+    for (auto &frontend : ad->dvb_frontends) {
+        auto path = dvb_dev_path(ad->pa, "frontend", frontend.number);
+        frontend.fd = open_fe(path.c_str());
+        if (frontend.fd < 0)
+            LOG("Cannot open %s: %s", path.c_str(), strerror(errno));
+        if (frontend.number == ad->fn)
+            ad->fe = frontend.fd;
+    }
+    if (ad->dvb_frontends.empty()) {
+        auto path = dvb_dev_path(ad->pa, "frontend", ad->fn);
+        ad->fe = open_fe(path.c_str());
+    }
+    if (ad->fe < 0) {
+        dvb_close_frontends(ad);
+        return 1;
+    }
+    return 0;
+}
+
 int dvb_select_frontend(adapter *ad, fe_delivery_system_t sys,
                         dvb_frontend_open_fn open_fe = open_dvb_frontend) {
     if (ad->dvb_frontends.size() < 2)
@@ -1045,18 +1081,9 @@ int dvb_open_device(adapter *ad) {
     dvb_probe_shared_frontends(ad, ad->id);
     LOG("trying to open [%d] adapter %d, frontend %d, demux %d", ad->id, ad->pa,
         ad->fn, demux);
-    ad->fe = -1;
-    for (auto &frontend : ad->dvb_frontends) {
-        auto path = dvb_dev_path(ad->pa, "frontend", frontend.number);
-        frontend.fd = open(path.c_str(), O_RDWR | O_NONBLOCK);
-        if (frontend.fd < 0)
-            LOG("Cannot open %s: %s", path.c_str(), strerror(errno));
-        if (frontend.number == ad->fn)
-            ad->fe = frontend.fd;
-    }
-    if (ad->dvb_frontends.empty()) {
-        sprintf(buf, DEV_FRONTEND, ad->pa, ad->fn);
-        ad->fe = open(buf, O_RDWR | O_NONBLOCK);
+    if (dvb_open_frontends(ad)) {
+        ad->active_frontend = -1;
+        return 1;
     }
     if (use_demux)
         sprintf(buf, DEV_DEMUX, ad->pa, demux);
@@ -1065,20 +1092,12 @@ int dvb_open_device(adapter *ad) {
 
     ad->dvr =
         open(buf, use_demux ? O_RDWR | O_NONBLOCK : O_RDONLY | O_NONBLOCK);
-    if (ad->fe < 0 || ad->dvr < 0) {
+    if (ad->dvr < 0) {
         sprintf(buf, DEV_FRONTEND, ad->pa, ad->fn);
         LOG("Could not open %s in RW mode (fe: %d, dvr: %d) error %d: %s", buf,
             ad->fe, ad->dvr, errno, strerror(errno));
-        for (auto &frontend : ad->dvb_frontends) {
-            if (frontend.fd >= 0)
-                close(frontend.fd);
-            frontend.fd = -1;
-        }
-        if (ad->dvb_frontends.empty() && ad->fe >= 0)
-            close(ad->fe);
-        if (ad->dvr >= 0)
-            close(ad->dvr);
-        ad->fe = ad->dvr = -1;
+        dvb_close_frontends(ad);
+        ad->dvr = -1;
         ad->active_frontend = -1;
         return 1;
     }
@@ -2608,12 +2627,7 @@ int dvb_close(adapter *ad) {
     if (ad->dmx >= 0)
         close(ad->dmx);
     ad->dmx = -1;
-    for (auto &frontend : ad->dvb_frontends) {
-        if (frontend.fd >= 0)
-            close(frontend.fd);
-        frontend.fd = -1;
-    }
-    ad->fe = -1;
+    dvb_close_frontends(ad);
     ad->active_frontend = -1;
     return 0;
 }
