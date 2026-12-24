@@ -121,6 +121,17 @@ int find_ddci_pid(ddci_device_t *d, int pid) {
     }
     return -1;
 }
+
+static void subscribe_source_pid(ddci_device_t *d, ddci_mapping_table_t &m) {
+    if (m.pid_added >= 0 || mark_pid_add(DDCI_SID, m.ad, m.pid) < 0)
+        return;
+    m.pid_added = 1;
+    if (m.pid == 1 && !d->disable_cat) {
+        m.cat_user = true;
+        cat_filter_users(m.ad, 1);
+    }
+}
+
 int add_pid_mapping_table(int ad, int pid, int pmt, ddci_device_t *d,
                           int force_add_pid) {
     int ddci_pid = -1;
@@ -158,14 +169,8 @@ int add_pid_mapping_table(int ad, int pid, int pmt, ddci_device_t *d,
     add_pid = m->pmt.size() == 0;
     m->pmt.insert(pmt);
 
-    if (add_pid && force_add_pid) {
-        m->pid_added = 1;
-        mark_pid_add(DDCI_SID, ad, pid);
-        if (pid == 1 && !d->disable_cat) {
-            m->cat_user = true;
-            cat_filter_users(ad, 1);
-        }
-    }
+    if (add_pid && force_add_pid)
+        subscribe_source_pid(d, *m);
     if (add_pid) {
         // add the pids to the ddci adapter
         mark_pid_add(DDCI_SID, d->id, ddci_pid);
@@ -368,7 +373,7 @@ static void reset_cat_owner(ddci_device_t *d) {
 
 // Promotes a surviving active adapter to feed the CAT and own ddpid 20 (TDT).
 static int promote_cat_owner(ddci_device_t *d, int leaving_ad, int leaving_pmt) {
-    int next_owner = -1;
+    int next_owner = -1, next_tid = -1;
     for (int i = 0; i < d->max_channels; i++) {
         int id = d->pmt[i].id;
         if (id < 0 || id == leaving_pmt)
@@ -376,6 +381,7 @@ static int promote_cat_owner(ddci_device_t *d, int leaving_ad, int leaving_pmt) 
         SPMT *p = get_pmt(id);
         if (p && p->adapter != leaving_ad) {
             next_owner = p->adapter;
+            next_tid = d->pmt[i].tid;
             break;
         }
     }
@@ -385,9 +391,8 @@ static int promote_cat_owner(ddci_device_t *d, int leaving_ad, int leaving_pmt) 
     d->cat_owner = next_owner;
     d->cat_processed = 0;
     // The generated PAT's TSID follows the owner, as set on the first PMT.
-    if (adapter *na = get_adapter(next_owner);
-        na && d->tid != na->transponder_id) {
-        d->tid = na->transponder_id;
+    if (d->tid != next_tid) {
+        d->tid = next_tid;
         d->ver = (d->ver + 1) & 0xF;
         d->psi_changed = true;
     }
@@ -397,16 +402,37 @@ static int promote_cat_owner(ddci_device_t *d, int leaving_ad, int leaving_pmt) 
             continue;
         SPMT *p = get_pmt(id);
         if (p && p->adapter == next_owner) {
-            add_pid_mapping_table(next_owner, 1, id, d, 1);
-            add_pid_mapping_table(next_owner, 20, id, d, 1);
+            // Reserve the device mappings now. Only the owner updates its PIDs.
+            add_pid_mapping_table(next_owner, 1, id, d, 0);
+            add_pid_mapping_table(next_owner, 20, id, d, 0);
         }
     }
+    if (auto *ad = get_adapter_nw(next_owner))
+        ad->update_pending = true;
     LOG("DDCI %d: promoted adapter %d to CAT/TDT owner", d->id, next_owner);
     return next_owner;
 }
 
-static int del_pmt_mapping_table_impl(ddci_device_t *d, int ad, int pmt,
-                                      int *promoted_ad) {
+// The source adapter holds its lock. Ownership may have changed again.
+void ddci_apply_cat_handover(adapter *ad) {
+    for (auto *d : ddci_devices) {
+        if (!d || !d->enabled)
+            continue;
+        std::lock_guard<SMutex> lock(d->mutex);
+        if (!d->has_cat_owner || d->cat_owner != ad->id)
+            continue;
+        for (int pid : {1, 20}) {
+            auto it = get_pid_mapping(d, ad->id, pid);
+            if (it != d->mapping.end())
+                subscribe_source_pid(d, it->second);
+        }
+    }
+    // Install the filter before the first packet on the new owner.
+    if (ad->cat_users > 0)
+        update_cat_filter(ad);
+}
+
+int del_pmt_mapping_table(ddci_device_t *d, int ad, int pmt) {
     std::vector<int> to_del;
     for (const auto &u : d->mapping) {
         ddci_mapping_table_t *m = (ddci_mapping_table_t *)&u.second;
@@ -429,17 +455,10 @@ static int del_pmt_mapping_table_impl(ddci_device_t *d, int ad, int pmt,
     if (d->has_cat_owner && d->cat_owner == ad && !has_pid_mapping(d, ad, 1)) {
         d->has_cat_owner = false;
         d->cat_processed = 0;
-        int next_owner = promote_cat_owner(d, ad, pmt);
-        if (next_owner < 0)
+        if (promote_cat_owner(d, ad, pmt) < 0)
             reset_cat_owner(d);
-        if (promoted_ad)
-            *promoted_ad = next_owner;
     }
     return 0;
-}
-
-int del_pmt_mapping_table(ddci_device_t *d, int ad, int pmt) {
-    return del_pmt_mapping_table_impl(d, ad, pmt, nullptr);
 }
 
 // Unmap this PMT's pids that the update dropped; shared entries stay
@@ -722,6 +741,7 @@ int ddci_process_pmt(adapter *ad, SPMT *pmt, int update) {
     }
 
     d->pmt[pos].id = pmt->id;
+    d->pmt[pos].tid = ad->transponder_id;
     // No PCR until a kept stream proves one (null, never the PAT
     // pid); the stream loop below recomputes it every (re-)send.
     d->pmt[pos].pcr_pid = 0x1FFF;
@@ -900,13 +920,10 @@ int ddci_del_pmt(adapter *ad, SPMT *spmt) {
         __FUNCTION__, spmt->id, spmt->sid, spmt->sid, map_ddci_pid, map_ddci,
         spmt->name, was_registered, d->channels);
 
-    int promoted_ad = -1;
-    del_pmt_mapping_table_impl(d, ad->id, pmt, &promoted_ad);
+    del_pmt_mapping_table(d, ad->id, pmt);
     // update_pids dispatches to ca ops taking ca_dev_lock: holding
     // d->mutex across it would ABBA, so it stays unlocked (surfcu-5).
     lock.unlock();
-    if (promoted_ad >= 0)
-        update_pids(promoted_ad);
     update_pids(did);
     // Dump unlocked (same D->D nesting as the add path).
     dump_mapping_table();

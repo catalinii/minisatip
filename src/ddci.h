@@ -58,6 +58,7 @@ static_assert(DDCI_PUSH_RESERVE < DDCI_PUSH_BACKLOG_MAX, "reserve fits ring");
 // keeps PMT informations for the channels that are enabled on this ddci_device
 typedef struct ddci_pmt {
     int id;
+    int tid;
     int ver;
     int pcr_pid;
     int16_t cc;
@@ -172,6 +173,7 @@ int add_pid_mapping_table(int ad, int pid, int pmt, ddci_device_t *d,
 int push_ts_to_adapter(ddci_device_t *d, adapter *ad, uint16_t *mapping);
 void set_pid_ts(unsigned char *b, int pid);
 int ddci_process_ts(adapter *ad, ddci_device_t *d);
+void ddci_apply_cat_handover(adapter *ad);
 int ddci_process_cat(ddci_device_t *d, int aid, const SCat &cat);
 int ddci_cat(adapter *ad);
 // Builds the CAT the CAM gets from cat_desc; returns its length.

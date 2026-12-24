@@ -343,7 +343,7 @@ int init_hw(int i) {
     }
     ad->tune_time = 0;
     ad->threshold = opts.udp_threshold;
-    ad->updating_pids = 0;
+    ad->updating_pids = false;
     ad->update_pending = false;
     ad->wait_new_stream = 0;
     ad->drop_buffer = 0;
@@ -950,17 +950,16 @@ int update_pids(int aid) {
     ad = get_adapter(aid);
     if (!ad)
         return 1;
-    if (ad->updating_pids) {
+    if (ad->err) {
+        LOG("adapter %d in error state %d", aid, ad->err);
+        return 1;
+    }
+    if (ad->updating_pids.exchange(true)) {
         ad->update_pending = true;
         LOG("ad %d, another update_pids is in progress, deferring it", aid);
         return 1;
     }
 
-    if (ad->err) {
-        LOG("adapter %d in error state %d", aid, ad->err);
-        return 1;
-    }
-    ad->updating_pids = 1;
     LOGM("Updating pids for adapter %d", ad->id);
 #ifndef DISABLE_PMT
     bool emulated = emulate_add_all_pids(ad);
@@ -1057,9 +1056,9 @@ int update_pids(int aid) {
             ad->pids[i].dec_err = 0;
         }
 
-    ad->updating_pids = 0;
     ad->pids_updates++;
     sort_pids(ad->id);
+    ad->updating_pids = false;
 #ifndef DISABLE_PMT
     // Elect after the guard clears so nested pid updates run fully.
     pmt_pid_updated_pids(ad);
@@ -1067,11 +1066,14 @@ int update_pids(int aid) {
     return rv;
 }
 
-// The adapter's thread, under its lock, runs an update_pids() that met
-// another pass
+// Called by the adapter thread with ad->mutex held.
 void run_pending_update(adapter *ad) {
-    if (ad->update_pending.exchange(false))
-        update_pids(ad->id);
+    if (!ad->update_pending.exchange(false))
+        return;
+#ifndef DISABLE_DDCI
+    ddci_apply_cat_handover(ad);
+#endif
+    update_pids(ad->id);
 }
 
 void post_tune(adapter *ad) {
