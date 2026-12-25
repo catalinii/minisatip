@@ -40,6 +40,15 @@ extern int dvb_tune(int aid, transponder *tp);
 extern int setup_switch(adapter *ad, bool force);
 extern int dvb_is_psi(adapter *ad, int pid);
 extern int dvb_set_psi_pes_filter(adapter *ad, int i_pid);
+#ifndef DISABLE_PMT
+extern int pmt_del(int id);
+extern void pmt_add_active_pmt(adapter *ad, int pmt_id);
+extern void pmt_add_caid(SPMT *pmt, int caid, int capid, uint8_t *data,
+                         int len);
+extern void clear_pmt_for_adapter(int aid);
+extern int process_pat(int filter, unsigned char *b, int len, void *opaque);
+extern int process_pmt(int filter, unsigned char *b, int len, void *opaque);
+#endif
 
 static int lock_recovery_wakeup_calls;
 
@@ -844,6 +853,156 @@ int test_dvb_signal_multiplier_saturates() {
     return 0;
 }
 
+#ifndef DISABLE_PMT
+int test_dvb_is_psi_ecm_pid() {
+    adapter ad{};
+    ad.id = 2;
+    adapter other{};
+    other.id = 3;
+
+    ASSERT_EQUAL(dvb_is_psi(&ad, 0), 1, "pid < 32 is PSI");
+    ASSERT_EQUAL(dvb_is_psi(&ad, 1920), 0, "video pid is not PSI");
+    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0, "unknown pid is not PSI");
+
+    int pmt_id = pmt_add(ad.id, 0x132F, 107);
+    ASSERT(pmt_id >= 0, "pmt_add failed");
+    SPMT *pmt = get_pmt(pmt_id);
+    ASSERT(pmt != NULL, "get_pmt failed");
+    pmt_add_caid(pmt, 0x0650, 122, nullptr, 0);
+    // Removed slots are left as -1 in active_pmt by cache_pmt_for_adapter().
+    ad.active_pmt[ad.active_pmts++] = -1;
+    pmt_add_active_pmt(&ad, pmt_id);
+
+    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 1, "active PMT ECM pid is PSI");
+    ASSERT_EQUAL(dvb_is_psi(&other, 122), 0,
+                 "ECM pid on another adapter is not PSI");
+
+    pmt->state = PMT_CACHED;
+    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0, "cached PMT ECM pid is not PSI");
+
+    pmt->state = PMT_STOPPED;
+    pmt->adapter = other.id;
+    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0,
+                 "PMT owned by another adapter is not PSI");
+
+    pmt->adapter = ad.id;
+    pmt_add_caid(pmt, 0x2600, 0x1FFF, nullptr, 0);
+    ASSERT_EQUAL(dvb_is_psi(&ad, 0x1FFF), 0, "null pid 0x1FFF is not PSI");
+
+    pmt_del(pmt_id);
+    return 0;
+}
+
+static int build_test_pat(uint8_t *b, int tsid, int version, int sid,
+                          int pmt_pid) {
+    int len = 8 + 4 + 4;
+    b[0] = 0x00;
+    b[1] = 0xb0 | (((len - 3) >> 8) & 0x0f);
+    b[2] = static_cast<uint8_t>((len - 3) & 0xff);
+    b[3] = static_cast<uint8_t>((tsid >> 8) & 0xff);
+    b[4] = static_cast<uint8_t>(tsid & 0xff);
+    b[5] = static_cast<uint8_t>(0xc1 | ((version & 0x1f) << 1));
+    b[6] = 0;
+    b[7] = 0;
+    b[8] = static_cast<uint8_t>((sid >> 8) & 0xff);
+    b[9] = static_cast<uint8_t>(sid & 0xff);
+    b[10] = static_cast<uint8_t>(0xe0 | ((pmt_pid >> 8) & 0x1f));
+    b[11] = static_cast<uint8_t>(pmt_pid & 0xff);
+    memset(b + 12, 0, 4);
+    return len;
+}
+
+static int build_test_pmt(uint8_t *b, int sid, int version, int pcr,
+                          uint16_t caid, uint16_t ecm, int vpid) {
+    int pi_len = caid ? 6 : 0;
+    int len = 12 + pi_len + 5 + 4;
+    b[0] = 0x02;
+    b[1] = 0xb0 | (((len - 3) >> 8) & 0x0f);
+    b[2] = static_cast<uint8_t>((len - 3) & 0xff);
+    b[3] = static_cast<uint8_t>((sid >> 8) & 0xff);
+    b[4] = static_cast<uint8_t>(sid & 0xff);
+    b[5] = static_cast<uint8_t>(0xc1 | ((version & 0x1f) << 1));
+    b[6] = 0;
+    b[7] = 0;
+    b[8] = static_cast<uint8_t>(0xe0 | ((pcr >> 8) & 0x1f));
+    b[9] = static_cast<uint8_t>(pcr & 0xff);
+    b[10] = static_cast<uint8_t>(0xf0 | ((pi_len >> 8) & 0x0f));
+    b[11] = static_cast<uint8_t>(pi_len & 0xff);
+    if (caid) {
+        b[12] = 0x09;
+        b[13] = 0x04;
+        b[14] = static_cast<uint8_t>((caid >> 8) & 0xff);
+        b[15] = static_cast<uint8_t>(caid & 0xff);
+        b[16] = static_cast<uint8_t>(0xe0 | ((ecm >> 8) & 0x1f));
+        b[17] = static_cast<uint8_t>(ecm & 0xff);
+    }
+    int o = 12 + pi_len;
+    b[o] = 27;
+    b[o + 1] = static_cast<uint8_t>(0xe0 | ((vpid >> 8) & 0x1f));
+    b[o + 2] = static_cast<uint8_t>(vpid & 0xff);
+    b[o + 3] = 0xf0;
+    b[o + 4] = 0x00;
+    memset(b + o + 5, 0, 4);
+    return len;
+}
+
+int test_dvb_is_psi_retune_stale_ecm() {
+    adapter *saved = a[0];
+    adapter ad{};
+    ad.id = 0;
+    ad.enabled = 1;
+    ad.type = ADAPTER_DVB;
+    ad.pids[0].pid = 107;
+    ad.pids[0].flags = PID_STATE_ACTIVE;
+    ad.pids[0].sid.insert(0);
+    a[0] = &ad;
+
+    ad.pat_filter = add_filter(ad.id, 0, (void *)process_pat, &ad,
+                               FILTER_PERMANENT | FILTER_CRC);
+    uint8_t pat[32];
+    uint8_t sec[64];
+
+    // TSID 11: service 100 on PMT PID 107 with ECM PID 122 (version 1).
+    int pat_len = build_test_pat(pat, 11, 1, 100, 107);
+    ASSERT_EQUAL(process_pat(ad.pat_filter, pat, pat_len, &ad), 0,
+                 "initial PAT processed");
+    int f1 = add_filter(ad.id, 107, (void *)process_pmt, nullptr, 0);
+    int sec_len = build_test_pmt(sec, 100, 1, 200, 0x0650, 122, 200);
+    ASSERT_EQUAL(process_pmt(f1, sec, sec_len, nullptr), 0,
+                 "TSID 11 PMT parsed");
+    SPMT *pmt = get_all_pmt_for_sid(ad.id, 100);
+    ASSERT(pmt != nullptr, "PMT for sid 100 exists");
+    pmt->state = PMT_STOPPED;
+    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 1,
+                 "freshly parsed stopped PMT ECM pid is PSI");
+
+    // Retune to TSID 22: PAT revives service 100 on PID 107 before new PMT.
+    clear_pmt_for_adapter(ad.id);
+    ad.pat_filter = add_filter(ad.id, 0, (void *)process_pat, &ad,
+                               FILTER_PERMANENT | FILTER_CRC);
+    pat_len = build_test_pat(pat, 22, 1, 100, 107);
+    ASSERT_EQUAL(process_pat(ad.pat_filter, pat, pat_len, &ad), 0,
+                 "retuned PAT processed");
+    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0,
+                 "revived stale ECM pid is not PSI before re-parse");
+
+    // Parse TSID 22 PMT with the same version number (1) and new ECM PID 500.
+    sec_len = build_test_pmt(sec, 100, 1, 300, 0x0650, 500, 300);
+    ASSERT_EQUAL(process_pmt(pmt->filter, sec, sec_len, pmt), 0,
+                 "TSID 22 PMT re-parsed with repeated version");
+    ASSERT_EQUAL(pmt->state, PMT_STOPPED, "re-parsed PMT stays stopped");
+    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0,
+                 "old TSID 11 ECM pid stays non-PSI after re-parse");
+    ASSERT_EQUAL(dvb_is_psi(&ad, 500), 1,
+                 "new TSID 22 ECM pid is PSI after repeated-version re-parse");
+
+    del_filter(ad.pat_filter);
+    pmt_del(pmt->id);
+    a[0] = saved;
+    return 0;
+}
+#endif
+
 int main() {
     opts.log = 1;
     opts.debug = 255;
@@ -883,5 +1042,11 @@ int main() {
 #endif
     TEST_FUNC(test_dvb_signal_multiplier_saturates(),
               "test DVB signal multiplier saturates");
+#ifndef DISABLE_PMT
+    TEST_FUNC(test_dvb_is_psi_ecm_pid(),
+              "test dvb_is_psi routes active PMT ECM pids to PSI filter");
+    TEST_FUNC(test_dvb_is_psi_retune_stale_ecm(),
+              "test dvb_is_psi ignores stale ECM pids after retune");
+#endif
     return 0;
 }

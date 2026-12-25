@@ -379,6 +379,24 @@ int get_pid_filter(int aid, int pid) {
     return -1;
 }
 
+bool pmt_is_ecm_pid(adapter *ad, int pid) {
+    if (!ad || pid < 0 || pid >= 0x1FFF)
+        return false;
+    for (int i = 0; i < ad->active_pmts; i++) {
+        SPMT *pmt = get_pmt(ad->active_pmt[i]);
+        if (!pmt)
+            continue;
+        std::lock_guard<SMutex> lock(pmt->mutex);
+        if (pmt->adapter != ad->id || pmt->state == PMT_CACHED ||
+            pmt->ecm_stale)
+            continue;
+        for (int k = 0; k < pmt->caids; k++)
+            if (pmt->ca[k] && pmt->ca[k]->pid == pid)
+                return true;
+    }
+    return false;
+}
+
 int get_active_filters_for_pid(int master_filter, int aid, int pid, int flags) {
     SFilter *f;
     int add_remove = 0;
@@ -1650,6 +1668,7 @@ int pmt_add(int aid, int sid, int pmt_pid) {
     pmt->filter = -1;
     pmt->version = -1;
     pmt->state = PMT_STOPPED;
+    pmt->ecm_stale = false;
     // PMT slots are reused: drop the previous key.
     pmt->cw.store(nullptr);
     pmt->opaque = NULL;
@@ -1748,6 +1767,7 @@ void cache_pmt_for_adapter(adapter *ad, SPMT *pmt) {
         pmt->ca_mask = 0;
         pmt->ca_registered_mask = 0;
         pmt->state = PMT_CACHED;
+        pmt->ecm_stale = true;
     }
     { // Never hold the PMT lock across the adapter lock.
         std::lock_guard<SMutex> adlock(ad->mutex);
@@ -2227,7 +2247,12 @@ int process_pmt(int filter, unsigned char *b, int, void *opaque) {
     pmt->filter = filter;
     pmt_add_active_pmt(ad, pmt->id);
 
-    if (pmt->version == ver) {
+    bool ecm_stale;
+    {
+        std::lock_guard<SMutex> lock(pmt->mutex);
+        ecm_stale = pmt->ecm_stale;
+    }
+    if (!ecm_stale && pmt->version == ver) {
         // Already processed
         return 0;
     }
@@ -2312,6 +2337,11 @@ int process_pmt(int filter, unsigned char *b, int, void *opaque) {
     // Add the PCR pid if it's independent
     if (pcr_pid > 0 && pcr_pid < 8191)
         pmt_add_stream_pid(pmt, pcr_pid, 0, false, false);
+
+    {
+        std::lock_guard<SMutex> lock(pmt->mutex);
+        pmt->ecm_stale = false;
+    }
 
     if (was_running) {
         // Every new version re-sends with update=1; each CA skips
