@@ -723,11 +723,32 @@ int get_absolute_source_for_adapter(int aid, int src, int sys) {
     return ad->absolute_table[src - 1];
 }
 
+// Second-gen system spared by a first-gen request, else SYS_UNDEFINED.
+// T spares T2 and C spares C2; other requests have nothing to spare.
+static int second_gen_delsys(int msys) {
+    if (msys == SYS_DVBT)
+        return SYS_DVBT2;
+    if (msys == SYS_DVBC_ANNEX_A)
+        return SYS_DVBC2;
+    return SYS_UNDEFINED;
+}
+
+// True when ad cannot also serve the second-gen form of msys.
+static bool delsys_is_first_gen_only(adapter *ad, int msys) {
+    int gen2 = second_gen_delsys(msys);
+    return gen2 == SYS_UNDEFINED || !delsys_match(ad, gen2);
+}
+
 int get_free_adapter(transponder *tp) {
     int i;
     int match = 0;
     int msys = tp->sys.value_or(SYS_UNDEFINED);
     int fe = tp->fe.value_or(0);
+    int passes = second_gen_delsys(msys) != SYS_UNDEFINED ? 2 : 1;
+    auto narrow = [&](adapter *cand, int pass) {
+        return pass > 0 || delsys_is_first_gen_only(cand, msys);
+    };
+    std::array<char, MAX_ADAPTERS> init_tried{};
 
     adapter *ad = a[0]; // If none is found then the first is the default!
     for (adapter *candidate : a)
@@ -777,32 +798,39 @@ int get_free_adapter(transponder *tp) {
             if (!compare_tunning_parameters(ad->id, tp))
                 return i;
 
-    for (i = 0; i < MAX_ADAPTERS; i++) {
-        // first free adapter that has the same msys
-        if ((ad = get_adapter_nw(i)) && ad->sid_cnt == 0 &&
-            delsys_match(ad, msys) && !compare_slave_parameters(ad, tp) &&
-            source_enabled_for_adapter(ad, tp))
-            return i;
-        adapter *slot = get_adapter_slot(i);
-        if (!ad && delsys_match(slot, msys) &&
-            !compare_slave_parameters(slot, tp)) // device is not initialized
-        {
-            ad = slot;
-            if (source_enabled_for_adapter(ad, tp) && !init_hw(i))
+    // Prefer first-gen-only tuners, keeping T2/C2 tuners for second-gen
+    // requests; the second pass falls back to any matching tuner.
+    for (int pass = 0; pass < passes; pass++)
+        for (i = 0; i < MAX_ADAPTERS; i++) {
+            // first free adapter that has the same msys
+            if ((ad = get_adapter_nw(i)) && ad->sid_cnt == 0 &&
+                delsys_match(ad, msys) && !compare_slave_parameters(ad, tp) &&
+                source_enabled_for_adapter(ad, tp) && narrow(ad, pass))
                 return i;
+            adapter *slot = get_adapter_slot(i);
+            if (!ad && !init_tried[static_cast<size_t>(i)] &&
+                delsys_match(slot, msys) &&
+                !compare_slave_parameters(slot, tp) &&
+                narrow(slot, pass)) // device is not initialized
+            {
+                ad = slot;
+                init_tried[static_cast<size_t>(i)] = 1;
+                if (source_enabled_for_adapter(ad, tp) && !init_hw(i))
+                    return i;
+            }
         }
-    }
 
     // No regular tuners available, check for slave tuners
-    for (i = 0; i < MAX_ADAPTERS; i++) {
-        // first free slave adapter that has the same msys
-        if ((ad = get_adapter_nw(i)) && ad->sid_cnt == 0 &&
-            delsys_match(ad, msys) && compare_slave_parameters(ad, tp) &&
-            source_enabled_for_adapter(ad, tp)) {
-            LOGM("get free adapter found slave adapter %d", i);
-            return i;
+    for (int pass = 0; pass < passes; pass++)
+        for (i = 0; i < MAX_ADAPTERS; i++) {
+            // first free slave adapter that has the same msys
+            if ((ad = get_adapter_nw(i)) && ad->sid_cnt == 0 &&
+                delsys_match(ad, msys) && compare_slave_parameters(ad, tp) &&
+                source_enabled_for_adapter(ad, tp) && narrow(ad, pass)) {
+                LOGM("get free adapter found slave adapter %d", i);
+                return i;
+            }
         }
-    }
 
 noadapter:
     LOG("no adapter found for src:%d f:%d pol:%d msys:%d",
