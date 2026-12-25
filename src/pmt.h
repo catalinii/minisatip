@@ -126,21 +126,6 @@ typedef struct struct_pmt_ca {
     std::vector<uint8_t> private_data;
 } SPMTCA;
 
-// Tuning arguments a PMT was parsed under, to validate cached PMTs.
-typedef struct struct_tp_fingerprint {
-    bool valid = false;
-    int freq = 0;
-    fe_delivery_system_t sys = SYS_UNDEFINED;
-    fe_modulation_t mtype = QAM_AUTO;
-    int pol = 0;
-    int sr = 0;
-    int diseqc = 0;
-    int plp_isi = -1;
-    int ds = -1;
-    int pls_code = -1;
-    int pls_mode = -1;
-} STpFingerprint;
-
 typedef struct struct_pmt {
     std::atomic<bool> enabled{false};
     std::atomic<bool> allocated{false};
@@ -188,7 +173,7 @@ typedef struct struct_pmt {
     char state; // PMT state (PMT_STOPPED, PMT_STARTING, PMT_RUNNING,
                 // PMT_STOPPING)
     bool ecm_stale{false}; // Cleared on parse; guards revived ECM routing.
-    STpFingerprint tp_fp;  // Tuning arguments this PMT was parsed under.
+    uint64_t tp_key = 0; // Packed tuning arguments; 0 means unstamped.
     char best;  // elected into the active set this election
     int filter;
     int64_t start_time;

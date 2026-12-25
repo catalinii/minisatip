@@ -1464,13 +1464,9 @@ int test_dvb_is_psi_cached_pmt() {
                  "cached ECM pid on another adapter is not PSI");
 
     // A retune to a different transponder must not trust the cache.
-    ad.tp.freq.value() += 500;
-    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 1,
-                 "cached ECM pid is PSI within the freq tolerance");
-    ad.tp.freq.value() += 500;
-    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 1,
-                 "cached ECM pid is PSI at the freq tolerance edge");
     ad.tp.freq.value() += 1;
+    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0,
+                 "cached ECM pid is not PSI with an offset freq");
     ASSERT_EQUAL(dvb_is_psi(&ad, 107), 0,
                  "cached PMT pid is not PSI on a different transponder");
     ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0,
@@ -1517,7 +1513,7 @@ int test_dvb_is_psi_cached_pmt() {
     ad.pat_processed = 0;
 
     // A cached PMT without a stamp is never trusted.
-    pmt->tp_fp = {};
+    pmt->tp_key = 0;
     ASSERT_EQUAL(dvb_is_psi(&ad, 107), 0, "unstamped PMT pid is not PSI");
     ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0, "unstamped ECM pid is not PSI");
 

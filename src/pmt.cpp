@@ -398,63 +398,43 @@ bool pmt_is_ecm_pid(adapter *ad, int pid) {
     return false;
 }
 
-// Mirrors the tuning subset of compare_tunning_parameters().
-static bool pmt_tp_matches(const STpFingerprint &fp,
-                           const STpFingerprint &cur) {
-    if (!fp.valid)
-        return false;
-    if (std::abs(cur.freq - fp.freq) > 1000)
-        return false;
-    if (fp.plp_isi != cur.plp_isi)
-        return false;
-    if (cur.sys != SYS_UNDEFINED && cur.sys != fp.sys)
-        return false;
-    if (fp.pol != cur.pol)
-        return false;
-    if (cur.sr > 1000 && fp.sr > 1000 && cur.sr != fp.sr)
-        return false;
-    if (fp.diseqc != cur.diseqc)
-        return false;
-    if (fp.ds != cur.ds || fp.pls_code != cur.pls_code ||
-        fp.pls_mode != cur.pls_mode)
-        return false;
-    if (cur.mtype != QAM_AUTO && fp.mtype != QAM_AUTO &&
-        cur.mtype != fp.mtype)
-        return false;
-    return true;
-}
-
-// Snapshots ad->tp under its lock, the established ad -> pmt lock order.
-static STpFingerprint tp_fingerprint_of(adapter *ad) {
+// Packs the tuning arguments of ad->tp into one key, under its lock.
+static uint64_t tp_key_of(adapter *ad) {
     std::lock_guard<SMutex> lock(ad->mutex);
-    STpFingerprint fp;
-    fp.freq = ad->tp.freq.value_or(0);
-    fp.sys = ad->tp.sys.value_or(SYS_UNDEFINED);
-    fp.mtype = ad->tp.mtype.value_or(QAM_AUTO);
-    fp.pol = ad->tp.pol.value_or(0);
-    fp.sr = ad->tp.sr.value_or(0);
-    fp.diseqc = ad->tp.diseqc.value_or(0);
-    fp.plp_isi = ad->tp.plp_isi.value_or(-1);
-    fp.ds = ad->tp.ds.value_or(-1);
-    fp.pls_code = ad->tp.pls_code.value_or(-1);
-    fp.pls_mode = ad->tp.pls_mode.has_value()
-                      ? static_cast<int>(ad->tp.pls_mode.value())
-                      : -1;
-    fp.valid = fp.freq > 0;
-    return fp;
+    if (ad->tp.freq.value_or(0) <= 0)
+        return 0;
+    uint64_t key = 14695981039346656037ULL; // FNV-1a offset basis
+    auto mix = [&key](int64_t v) {
+        key ^= static_cast<uint64_t>(v) + 0x9E3779B97F4A7C15ULL;
+        key *= 1099511628211ULL; // FNV prime
+        key ^= key >> 29;
+    };
+    mix(ad->tp.freq.value_or(0));
+    mix(ad->tp.sys.value_or(SYS_UNDEFINED));
+    mix(ad->tp.mtype.value_or(QAM_AUTO));
+    mix(ad->tp.pol.value_or(0));
+    mix(ad->tp.sr.value_or(0));
+    mix(ad->tp.diseqc.value_or(0));
+    mix(ad->tp.plp_isi.value_or(-1) + 1);
+    mix(ad->tp.ds.value_or(-1) + 1);
+    mix(ad->tp.pls_code.value_or(-1) + 1);
+    mix(ad->tp.pls_mode.has_value()
+            ? static_cast<int>(ad->tp.pls_mode.value()) + 1
+            : 0);
+    return key ? key : 1;
 }
 
 bool pmt_is_cached_psi_pid(adapter *ad, int pid) {
     if (!ad || pid < 32 || pid >= 0x1FFF || ad->pat_processed)
         return false;
-    STpFingerprint cur = tp_fingerprint_of(ad);
-    if (!cur.valid)
+    uint64_t cur = tp_key_of(ad);
+    if (!cur)
         return false;
     for (SPMT *pmt : pmts) {
         // try_lock: never block a tune on a PMT being torn down.
         std::unique_lock<SMutex> lock(pmt->mutex, std::try_to_lock);
         if (!lock.owns_lock() || !pmt->enabled || pmt->adapter != ad->id ||
-            pmt->state != PMT_CACHED || !pmt_tp_matches(pmt->tp_fp, cur))
+            pmt->state != PMT_CACHED || pmt->tp_key != cur)
             continue;
         if (pmt->pid == pid)
             return true;
@@ -1851,7 +1831,7 @@ int pmt_add(int aid, int sid, int pmt_pid) {
     pmt->version = -1;
     pmt->state = PMT_STOPPED;
     pmt->ecm_stale = false;
-    pmt->tp_fp = {};
+    pmt->tp_key = 0;
     // PMT slots are reused: drop the previous key.
     pmt->cw.store(nullptr);
     pmt->opaque = NULL;
@@ -2657,12 +2637,12 @@ int process_pmt(int filter, unsigned char *b, int len, void *opaque) {
     if (pcr_pid > 0 && pcr_pid < 8191)
         pmt_add_stream_pid(pmt, pcr_pid, 0, false, false);
 
-    STpFingerprint tp_fp = tp_fingerprint_of(ad);
+    uint64_t tp_key = tp_key_of(ad);
     {
         std::lock_guard<SMutex> lock(pmt->mutex);
         pmt->ecm_stale = false;
         // A truncated ES loop leaves a partial PMT: publish no stamp.
-        pmt->tp_fp = es_truncated ? STpFingerprint{} : tp_fp;
+        pmt->tp_key = es_truncated ? 0 : tp_key;
     }
 
     if (was_running) {
