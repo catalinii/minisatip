@@ -1243,19 +1243,8 @@ int read_rtsp(sockets *s) {
         }
     }
 
-    if (!is_rtsp_request((char *)s->buf, s->rlen) &&
-        !is_http_request((char *)s->buf, s->rlen)) {
-        if (s->rlen > RBUF - 10) {
-            LOG("Discarding %d bytes from the socket buffer, request > %d, "
-                "consider "
-                "increasing  RBUF",
-                s->rlen, RBUF);
-            s->rlen = 0;
-        }
-        LOG("RTSP header not complete: %d\n%s", s->id, s->buf);
-        set_socket_new_buffer(s->id, RBUF);
+    if (!socket_frame_ready(s, RBUF, FrameType::RtspOrHttpRequest))
         return 0;
-    }
 
     rlen = s->rlen;
     s->rlen = 0;
@@ -1527,18 +1516,8 @@ int read_http(sockets *s) {
         "xmlns:satip=\"urn:ses-com:satip\">%s</satip:X_SATIPCAP>"
         "%s"
         "</device></root>";
-    if (!is_http_request((char *)s->buf, s->rlen)) {
-        if (s->rlen > RBUF - 10) {
-            LOG("Discarding %d bytes from the socket buffer, request > %d, "
-                "consider "
-                "increasing  RBUF",
-                s->rlen, RBUF);
-            s->rlen = 0;
-        }
-        LOG("HTTP header not complete: %d\n%s", s->id, s->buf);
-        set_socket_new_buffer(s->id, RBUF);
+    if (!socket_frame_ready(s, RBUF, FrameType::HttpRequest))
         return 0;
-    }
     url[0] = 0;
     space = strchr((char *)s->buf, ' ');
     if (space) {

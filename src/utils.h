@@ -111,9 +111,9 @@ int mkdir_recursive(const char *path);
 void sleep_msec(int msec);
 int get_random(unsigned char *dest, int len);
 void _strncpy(char *dst, const char *src, int len);
-int is_rtsp_response(char *buf, int len);
-int is_rtsp_request(char *buf, int len);
-int is_http_request(char *buf, int len);
+enum class FrameType { HttpRequest, RtspOrHttpRequest, RtspResponse };
+// First frame size including the header, 0 if incomplete, -1 if invalid.
+int rtsp_http_frame_size(std::string_view data, int capacity, FrameType type);
 int is_byte_array_empty(uint8_t *b, int len);
 uint32_t get_random_uint32();
 template <typename Container>

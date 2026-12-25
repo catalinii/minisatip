@@ -21,6 +21,7 @@
 #include <poll.h>
 #include <ranges>
 #include <string.h>
+#include <string_view>
 #include <sys/socket.h>
 
 extern int satipc_tune(int aid, transponder *tp);
@@ -126,20 +127,33 @@ struct RtspFixture {
         satip[0] = &sip;
 
         rsock.sid = 0;
-        rsock.id = 1;
+        rsock.id = rtsp_id;
         rsock.sock = -1;
         rsock.buf = (unsigned char *)reply_buf;
         rsock.rlen = 0;
         return 0;
     }
 
+    int read_tcp(std::string_view data, int expected) {
+        ASSERT(write(pipefd[1], data.data(), data.size()) ==
+                   static_cast<ssize_t>(data.size()),
+               "reply must queue");
+        char buf[2048];
+        int rb = -1;
+        ASSERT_EQUAL(satipc_tcp_read(pipefd[0], buf, sizeof(buf), &rsock, &rb),
+                     expected, "unexpected TCP read status");
+        ASSERT_EQUAL(rb, 0, "RTSP reply carries no stream bytes");
+        return 0;
+    }
+
     void teardown() {
+        free(sip.tcp_data);
+        sip.tcp_data = nullptr;
         a[0] = saved_a;
         satip[0] = saved_sip;
         if (pipefd[0] >= 0)
             close(pipefd[0]);
-        if (pipefd[1] >= 0)
-            close(pipefd[1]);
+        sockets_del(rtsp_id);
     }
 };
 
@@ -915,20 +929,98 @@ int test_satipc_tcp_rtsp_reply_no_crash() {
     fx.sip.transport_type = SIP_TRANSPORT_TCP;
     fx.ad.dvr = -1;
 
-    static const char reply[] =
-        "RTSP/1.0 200 OK\r\nCSeq: 1\r\nSession: AB12\r\n\r\n";
-    ASSERT(write(fx.pipefd[1], reply, sizeof(reply) - 1) ==
-               (ssize_t)(sizeof(reply) - 1),
-           "reply must queue");
-
-    char buf[2048];
-    int rb = -1;
-    int rc = satipc_tcp_read(fx.pipefd[0], buf, sizeof(buf), &fx.rsock, &rb);
-    ASSERT(rc == 1 && rb == 0, "RTSP reply carries no stream bytes");
+    TEST_FUNC(
+        fx.read_tcp("RTSP/1.0 200 OK\r\nCSeq: 1\r\nSession: AB12\r\n\r\n", 1),
+        "read RTSP reply without a body");
     ASSERT(fx.sip.tcp_pos == 0 && fx.sip.tcp_len == 0,
            "reply must be fully consumed");
-    free(fx.sip.tcp_data);
-    fx.sip.tcp_data = NULL;
+    fx.teardown();
+    return 0;
+}
+
+int test_satipc_control_reply_framing() {
+    RtspFixture fx;
+    if (fx.setup())
+        return 1;
+    fx.ad.sid_cnt = 0;
+    fx.sip.expect_reply = true;
+    auto &s = fx.rsock;
+    strcpy(fx.reply_buf, "RTSP/1.0 200 OK\r\nContent-Length: 4\r\n\r\nabc");
+    s.rlen = static_cast<int>(strlen(fx.reply_buf));
+    satipc_reply(&s);
+    ASSERT(fx.sip.expect_reply && !s.force_close && (s.flags & 1),
+           "wait for the final body byte");
+    s.buf[s.rlen++] = 'd';
+    s.buf[s.rlen] = 0;
+    satipc_reply(&s);
+    ASSERT(!fx.sip.expect_reply && !s.force_close, "dispatch a complete reply");
+
+    fx.sip.expect_reply = true;
+    constexpr char invalid[] = "RTSP/1.0 200 OK\r\nContent-Length: bad\r\n\r\n";
+    memcpy(s.buf, invalid, sizeof(invalid));
+    s.rlen = sizeof(invalid) - 1;
+    satipc_reply(&s);
+    ASSERT(s.force_close && s.rlen == 0 && fx.sip.expect_reply,
+           "reject invalid framing without dispatch");
+    fx.teardown();
+    return 0;
+}
+
+int test_satipc_tcp_invalid_content_length() {
+    RtspFixture fx;
+    if (fx.setup())
+        return 1;
+    fx.sip.transport_type = SIP_TRANSPORT_TCP;
+    fx.ad.dvr = -1;
+    fx.ad.sid_cnt = 0;
+    fx.sip.expect_reply = true;
+    fx.sip.can_keep_adapter_open = true;
+
+    for (const auto *value : {"-1", "-0", "+1", "2147483647",
+                              "999999999999999999999", "1x", "1 2", ""}) {
+        const auto reply = std::string("RTSP/1.0 200 OK\r\nContent-Length: ") +
+                           value + "\r\n\r\n";
+        TEST_FUNC(fx.read_tcp(reply, 0), "reject Content-Length %s", value);
+        ASSERT(fx.sip.expect_reply, "invalid reply must not be dispatched");
+        ASSERT(fx.sip.keep_adapter_open, "allow the adapter to reconnect");
+        ASSERT(fx.sip.tcp_pos == 0 && fx.sip.tcp_len == 0,
+               "invalid reply must not block future reads");
+    }
+    fx.teardown();
+    ASSERT(!get_sockets(fx.rtsp_id), "fixture must unregister the pipe");
+    return 0;
+}
+
+int test_satipc_tcp_partial_body() {
+    RtspFixture fx;
+    if (fx.setup())
+        return 1;
+    fx.sip.transport_type = SIP_TRANSPORT_TCP;
+    fx.ad.dvr = -1;
+    fx.ad.sid_cnt = 0;
+    fx.sip.expect_reply = true;
+
+    constexpr std::string_view first = "RTSP/1.0 200 OK\r\n\r\n";
+    constexpr std::string_view second =
+        "RTSP/1.0 200 OK\r\ncOnTeNt-LeNgTh:\t4\r\n\r\nabc";
+    TEST_FUNC(fx.read_tcp("RTSP/1.0 200 OK\r\nContent-Length: 0\r\n\r\n", 1),
+              "read a zero-length reply");
+    ASSERT(!fx.sip.expect_reply, "zero-length reply must be dispatched");
+
+    // Fill the buffer so completing the second reply requires compaction.
+    fx.sip.tcp_size = static_cast<int>(first.size() + second.size());
+    fx.sip.expect_reply = true;
+    TEST_FUNC(fx.read_tcp(std::string(first) + std::string(second), 1),
+              "read one complete reply and one partial reply");
+    ASSERT(!fx.sip.expect_reply, "first reply must be dispatched");
+    ASSERT_EQUAL(fx.sip.tcp_pos, first.size(), "keep the partial reply");
+    ASSERT_EQUAL(fx.sip.tcp_len, first.size() + second.size(), "buffer size");
+
+    fx.sip.expect_reply = true;
+    TEST_FUNC(fx.read_tcp("d", 1), "finish the second reply");
+    ASSERT(!fx.sip.expect_reply, "complete body must be dispatched");
+    ASSERT(fx.sip.tcp_pos == 0 && fx.sip.tcp_len == 0,
+           "both replies must be fully consumed");
     fx.teardown();
     return 0;
 }
@@ -1117,6 +1209,11 @@ int main() {
               "test raced drop only releases its own socket");
     TEST_FUNC(test_satipc_tcp_rtsp_reply_no_crash(),
               "test TCP RTSP reply survives tmp socket");
+    TEST_FUNC(test_satipc_control_reply_framing(), "test RTSP control framing");
+    TEST_FUNC(test_satipc_tcp_invalid_content_length(),
+              "test TCP rejects invalid RTSP lengths");
+    TEST_FUNC(test_satipc_tcp_partial_body(),
+              "test TCP buffers a partial RTSP body across reads");
     TEST_FUNC(test_rtsp_timeout_reopen_keeps_live_adapter(),
               "test live reopen stays published");
     // Last: fills the whole socket table (restores it afterwards).

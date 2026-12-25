@@ -25,6 +25,7 @@
 #include "minisatip.h"
 #include "pmt.h"
 #include "socketworks.h"
+#include "utils/content_length.h"
 
 #include <arpa/inet.h>
 #include <atomic>
@@ -827,56 +828,46 @@ void _strncpy(char *dst, const char *src, int n) {
         dst[n - 1] = 0;
 }
 
-/**
- * Checks if the given buffer contains a valid RTSP/HTTP header.
- *
- * @param buf The buffer containing the data to be checked.
- * @param len The length of the buffer.
- * @param start list of valid strings the header can start with
- * @param lstart the length of the "start" array
- * @return 1 if the buffer contains a valid RTSP header, 0 otherwise.
- */
-int is_rtsp_http_header(char *buf, int len, const char *start[], int lstart) {
-    int has_start = 0;
-    for (int i = 0; i < lstart; i++) {
-        if (!strncmp(buf, start[i], strlen(start[i])))
-            has_start = 1;
+int rtsp_http_frame_size(std::string_view data, int capacity, FrameType type) {
+    using namespace std::string_view_literals;
+    if (capacity < 0 || data.size() > static_cast<size_t>(capacity))
+        return -1;
+
+    constexpr auto delimiter = "\r\n\r\n"sv;
+    const auto end = data.find(delimiter);
+    if (end == std::string_view::npos)
+        return data.size() == static_cast<size_t>(capacity) ? -1 : 0;
+
+    const bool http = data.starts_with("GET ") || data.starts_with("HEAD ") ||
+                      data.starts_with("POST ");
+    switch (type) {
+    case FrameType::HttpRequest:
+        if (!http)
+            return -1;
+        break;
+    case FrameType::RtspOrHttpRequest:
+        if (!http && !data.starts_with("OPTIONS ") &&
+            !data.starts_with("DESCRIBE ") && !data.starts_with("SETUP ") &&
+            !data.starts_with("PLAY ") && !data.starts_with("TEARDOWN "))
+            return -1;
+        break;
+    case FrameType::RtspResponse:
+        if (!data.starts_with("RTSP/1."))
+            return -1;
+        break;
     }
 
-    if (!has_start)
+    const auto header_size = end + delimiter.size();
+    const auto header = data.substr(0, end);
+    const auto length = content_length(header, 0);
+    if (!length)
+        return -1;
+    const size_t body_size = *length;
+    if (body_size > static_cast<size_t>(capacity) - header_size)
+        return -1;
+    if (body_size > data.size() - header_size)
         return 0;
-
-    char *nlnl = strstr(buf, "\r\n\r\n");
-    if (!nlnl)
-        return 0;
-    char *cl = strcasestr(buf, "Content-Length:");
-    if (!cl)
-        return 1;
-
-    // When RTP/TCP is used on SAT>IP adapters, responses are 4 bytes larger
-    // than expected, so we just check that the specified content length fits
-    // within the buffer, not that the length matches exactly.
-    int icl = parse_int(cl + 15);
-    if (nlnl + icl > buf + len)
-        return 0;
-
-    return 1;
-}
-
-int is_rtsp_response(char *buf, int len) {
-    const char *start[] = {"RTSP/1."};
-    return is_rtsp_http_header(buf, len, start, 1);
-}
-
-int is_http_request(char *buf, int len) {
-    const char *start[] = {"GET ", "HEAD ", "POST "};
-    return is_rtsp_http_header(buf, len, start, 3);
-}
-
-int is_rtsp_request(char *buf, int len) {
-    const char *start[] = {"OPTIONS ", "DESCRIBE ", "SETUP ", "PLAY ",
-                           "TEARDOWN "};
-    return is_rtsp_http_header(buf, len, start, 5);
+    return static_cast<int>(header_size + body_size);
 }
 
 int is_byte_array_empty(uint8_t *b, int len) {

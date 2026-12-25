@@ -1116,26 +1116,36 @@ int sockets_del_for_sid(int sid) {
     return 0;
 }
 
-void set_socket_new_buffer(int sid, int len) {
-    uint8_t *buf = NULL;
-    sockets *ss = get_sockets(sid);
-    if (!ss)
-        return;
-
-    if (ss->flags & 1) {
-        return;
+bool socket_frame_ready(sockets *s, int capacity, FrameType type) {
+    if (s->force_close || s->rlen <= 0)
+        return false;
+    const std::string_view data(reinterpret_cast<const char *>(s->buf),
+                                static_cast<size_t>(s->rlen));
+    const int size = rtsp_http_frame_size(data, capacity, type);
+    if (size > 0)
+        return true;
+    if (size < 0) {
+        LOG("Invalid framing on socket %d", s->id);
+        s->rlen = 0;
+        s->force_close = true;
+        return false;
     }
 
-    buf = ss->buf;
-
-    ss->buf = (uint8_t *)malloc(static_cast<size_t>(len));
-    if (!ss->buf) {
-        ss->buf = buf;
-        return;
+    if (!(s->flags & 1)) {
+        // The poller appends a NUL even when the frame fills the buffer.
+        auto *buf =
+            static_cast<uint8_t *>(malloc(static_cast<size_t>(capacity) + 1));
+        if (!buf) {
+            s->force_close = true;
+            return false;
+        }
+        memcpy(buf, s->buf, data.size());
+        buf[data.size()] = 0;
+        s->buf = buf;
+        s->lbuf = capacity;
+        s->flags |= 1;
     }
-    ss->lbuf = len;
-    memcpy(ss->buf, buf, static_cast<size_t>(ss->rlen));
-    ss->flags = ss->flags | 1;
+    return false;
 }
 
 void set_socket_buffer(int sid, uint8_t *buf, int len) {

@@ -39,7 +39,7 @@ typedef struct struct_sockets {
     int id; // socket id
     uint64_t iteration;
     int err;
-    int flags; // 1 - buf is allocated dynamically
+    int flags;             // 1 - buf is allocated dynamically
     short events, revents; // poll() event masks
     int64_t last_poll;
     std::atomic<pthread_t> tid;
@@ -106,7 +106,7 @@ int sockets_del(int sock);
 void *select_and_execute(void *arg);
 int fill_sockaddr(USockAddr *serv, char *host, int port, int ipv4_only);
 int sockets_del_for_sid(int sid);
-void set_socket_new_buffer(int sid, int len);
+bool socket_frame_ready(sockets *s, int capacity, FrameType type);
 void set_socket_buffer(int sid, unsigned char *buf, int len);
 void sockets_timeout(int i, int t);
 void set_sockets_rtime(int i, int r);

@@ -92,21 +92,64 @@ int test_fifo() {
     return 0;
 }
 
-// write a test for is_rtsp_response
-int test_is_rtsp_response() {
-    char header1[] = "RTSP/1.0 200 OK\r\n\r\n";
-    char header2[] = "RTSP/1.0 200 OK\r\nContent-Length: 23\r\n\r\n";
-    char header3[] = "RTSP/1.0 200 OK\r\nContent-Length: 4\r\n\r\ntest";
-    char header4[] =
-        "OPTIONS rtsp://1.2.3.4 RTSP/1.0\r\nContent-Length: 2\r\n\r\nbu";
-    ASSERT_EQUAL(is_rtsp_response(header1, sizeof(header1)), 1,
+int test_frame_types() {
+    using namespace std::string_view_literals;
+    constexpr auto empty = "RTSP/1.0 200 OK\r\n\r\n"sv;
+    constexpr auto header = "RTSP/1.0 200 OK\r\nContent-Length: 23\r\n\r\n"sv;
+    constexpr auto full = "RTSP/1.0 200 OK\r\nContent-Length: 4\r\n\r\ntest"sv;
+    constexpr auto request =
+        "OPTIONS rtsp://1.2.3.4 RTSP/1.0\r\nContent-Length: 2\r\n\r\nbu"sv;
+    constexpr auto response = FrameType::RtspResponse;
+    ASSERT_EQUAL(rtsp_http_frame_size(empty, 256, response), empty.size(),
                  "response without a body");
-    ASSERT_EQUAL(is_rtsp_response(header2, sizeof(header2)), 0,
+    ASSERT_EQUAL(rtsp_http_frame_size(header, 256, response), 0,
                  "response still missing its body");
-    ASSERT_EQUAL(is_rtsp_response(header3, sizeof(header3)), 1,
+    ASSERT_EQUAL(rtsp_http_frame_size(full, 256, response), full.size(),
                  "response with its body");
-    ASSERT_EQUAL(is_rtsp_request(header4, sizeof(header4)), 1,
-                 "request with its body");
+    ASSERT_EQUAL(
+        rtsp_http_frame_size(full.substr(0, full.size() - 1), 256, response), 0,
+        "the last body byte is outside the supplied length");
+    ASSERT_EQUAL(
+        rtsp_http_frame_size(request, 256, FrameType::RtspOrHttpRequest),
+        request.size(), "request with its body");
+    ASSERT_EQUAL(rtsp_http_frame_size(request, 256, FrameType::HttpRequest), -1,
+                 "RTSP method on the HTTP listener");
+    return 0;
+}
+
+int test_rtsp_http_frame_size() {
+    using namespace std::string_view_literals;
+    constexpr auto frame = "RTSP/1.0 200 OK\r\nX-Content-Length: 8\r\n"
+                           "Content-Length:\t4 \t\r\n\r\ntest"sv;
+    constexpr int capacity = static_cast<int>(frame.size());
+    for (size_t n = 0; n < frame.size(); ++n) {
+        ASSERT_EQUAL(rtsp_http_frame_size(frame.substr(0, n), capacity,
+                                          FrameType::RtspResponse),
+                     0, "wait for the complete header and body");
+    }
+    ASSERT_EQUAL(rtsp_http_frame_size(frame, capacity, FrameType::RtspResponse),
+                 capacity, "a frame may fill the buffer exactly");
+    ASSERT_EQUAL(rtsp_http_frame_size(frame.substr(0, frame.size() - 4),
+                                      capacity - 1, FrameType::RtspResponse),
+                 -1, "the header counts against the body budget");
+    ASSERT_EQUAL(
+        rtsp_http_frame_size(frame.substr(0, 16), 16, FrameType::RtspResponse),
+        -1, "a full buffer cannot hold the rest of the header");
+
+    constexpr auto duplicate = "RTSP/1.0 200 OK\r\nContent-Length: 0\r\n"
+                               "content-length: 0\r\n\r\n"sv;
+    ASSERT_EQUAL(rtsp_http_frame_size(duplicate, 256, FrameType::RtspResponse),
+                 -1, "a repeated length is invalid even if the values agree");
+    constexpr auto bad_header = "RTSP/1.0 200 OK\r\nX-Test: a\0b\r\n\r\n"sv;
+    ASSERT_EQUAL(rtsp_http_frame_size(bad_header, 256, FrameType::RtspResponse),
+                 -1, "a NUL must not truncate the header for the reply parser");
+    char request[] = "POST / HTTP/1.1\r\nContent-Length: 17\r\n\r\n"
+                     "Content-Length: 8";
+    ASSERT_EQUAL(rtsp_http_frame_size(request, 256, FrameType::HttpRequest),
+                 sizeof(request) - 1, "header-like text in the body is data");
+    char malformed[] = "POST / HTTP/1.1\r\nContent-Length: +0\r\n\r\n";
+    ASSERT_EQUAL(rtsp_http_frame_size(malformed, 256, FrameType::HttpRequest),
+                 -1, "an invalid size must fail request validation");
     return 0;
 }
 
@@ -338,7 +381,8 @@ int main() {
     TEST_FUNC(test_mkdir_recursive(), "testing directory creation");
     TEST_FUNC(test_readfile_content_type(), "testing readfile content types");
     TEST_FUNC(test_fifo(), "testing fifo");
-    TEST_FUNC(test_is_rtsp_response(), "testing is_rtsp_response");
+    TEST_FUNC(test_frame_types(), "testing request and response types");
+    TEST_FUNC(test_rtsp_http_frame_size(), "testing RTSP and HTTP framing");
     TEST_FUNC(test_split(), "testing split");
     TEST_FUNC(test_strip(), "testing strip");
     TEST_FUNC(test_parse_int_and_enum_map(), "testing parse_int and EnumMap");
