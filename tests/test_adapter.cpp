@@ -846,6 +846,150 @@ int test_manual_sys_and_close_resets_active_frontend() {
     return 0;
 }
 
+static void setup_free_adapter(adapter &ad, int id, fe_delivery_system_t sys0,
+                               fe_delivery_system_t sys1) {
+    ad.id = id;
+    ad.enabled = 1;
+    ad.master_sid = -1;
+    ad.master_source = -1;
+    ad.sid_cnt = 0;
+    ad.sys[0] = sys0;
+    ad.sys[1] = sys1;
+}
+
+// First-gen requests prefer T/C-only tuners and fall back to T2/C2 (#1619).
+int test_get_free_adapter_prefers_first_gen() {
+    for (auto &slot : a)
+        slot = nullptr;
+
+    std::array<adapter, 4> ads{};
+    setup_free_adapter(ads[0], 0, static_cast<fe_delivery_system_t>(SYS_DVBT2),
+                       SYS_DVBT);
+    setup_free_adapter(ads[1], 1, SYS_DVBT, SYS_UNDEFINED);
+    setup_free_adapter(ads[2], 2, static_cast<fe_delivery_system_t>(SYS_DVBC2),
+                       SYS_DVBC_ANNEX_A);
+    setup_free_adapter(ads[3], 3, SYS_DVBC_ANNEX_A, SYS_UNDEFINED);
+    for (size_t i = 0; i < std::size(ads); i++)
+        a[i] = &ads[i];
+
+    transponder tp;
+    tp.freq = 474000000;
+    tp.sys = SYS_DVBT;
+    ASSERT(get_free_adapter(&tp) == 1,
+           "DVB-T request must prefer the T-only tuner over a T2 tuner");
+    tp.sys = static_cast<fe_delivery_system_t>(SYS_DVBT2);
+    ASSERT(get_free_adapter(&tp) == 0, "DVB-T2 request must use the T2 tuner");
+    tp.sys = SYS_DVBC_ANNEX_A;
+    ASSERT(get_free_adapter(&tp) == 3,
+           "DVB-C request must prefer the C-only tuner over a C2 tuner");
+    tp.sys = static_cast<fe_delivery_system_t>(SYS_DVBC2);
+    ASSERT(get_free_adapter(&tp) == 2, "DVB-C2 request must use the C2 tuner");
+
+    // With every first-gen tuner busy, fall back to the second-gen tuner.
+    ads[1].sid_cnt = 1;
+    tp.sys = SYS_DVBT;
+    ASSERT(get_free_adapter(&tp) == 0,
+           "DVB-T request must fall back to a T2 tuner when T-only is busy");
+    ads[1].sid_cnt = 0;
+    ads[3].sid_cnt = 1;
+    tp.sys = SYS_DVBC_ANNEX_A;
+    ASSERT(get_free_adapter(&tp) == 2,
+           "DVB-C request must fall back to a C2 tuner when C-only is busy");
+    ads[3].sid_cnt = 0;
+
+    // Index order is kept among first-gen-only tuners.
+    setup_free_adapter(ads[2], 2, SYS_DVBT, SYS_UNDEFINED);
+    tp.sys = SYS_DVBT;
+    ASSERT(get_free_adapter(&tp) == 1,
+           "first T-only tuner in index order must win");
+
+    // Other delivery systems keep the old first-free behaviour.
+    for (auto &slot : a)
+        slot = nullptr;
+    setup_free_adapter(ads[0], 0, static_cast<fe_delivery_system_t>(SYS_DVBS2),
+                       SYS_DVBS);
+    setup_free_adapter(ads[1], 1, SYS_DVBS, SYS_UNDEFINED);
+    a[0] = &ads[0];
+    a[1] = &ads[1];
+    tp.sys = SYS_DVBS;
+    ASSERT(get_free_adapter(&tp) == 0,
+           "DVB-S request must keep first-free adapter order");
+
+    for (auto &slot : a)
+        slot = nullptr;
+    return 0;
+}
+
+static int open_order[MAX_ADAPTERS];
+static int open_attempts;
+
+static int failing_open(adapter *ad) {
+    if (open_attempts < MAX_ADAPTERS)
+        open_order[open_attempts] = ad->id;
+    open_attempts++;
+    return 1;
+}
+
+// Uninitialized slots follow the same preference, without retrying opens.
+int test_get_free_adapter_uninitialized_first_gen() {
+    for (auto &slot : a)
+        slot = nullptr;
+    open_attempts = 0;
+
+    std::array<adapter, 2> ads{};
+    setup_free_adapter(ads[0], 0, static_cast<fe_delivery_system_t>(SYS_DVBT2),
+                       SYS_DVBT);
+    setup_free_adapter(ads[1], 1, SYS_DVBT, SYS_UNDEFINED);
+    for (auto &ad : ads) {
+        ad.enabled = 0;
+        ad.open = failing_open;
+    }
+    a[0] = &ads[0];
+    a[1] = &ads[1];
+
+    transponder tp;
+    tp.freq = 474000000;
+    tp.sys = SYS_DVBT;
+    ASSERT(get_free_adapter(&tp) == -1,
+           "failing opens must leave no adapter to return");
+    ASSERT(open_attempts == 2,
+           "each uninitialized slot must be opened at most once");
+    ASSERT(open_order[0] == 1 && open_order[1] == 0,
+           "T-only slot must open before falling back to the T2 slot");
+
+    for (auto &slot : a)
+        slot = nullptr;
+    return 0;
+}
+
+// Slave tuners follow the same first-gen preference as regular tuners.
+int test_get_free_adapter_slave_first_gen() {
+    for (auto &slot : a)
+        slot = nullptr;
+
+    std::array<adapter, 3> ads{};
+    setup_free_adapter(ads[0], 0, static_cast<fe_delivery_system_t>(SYS_DVBT2),
+                       SYS_DVBT);
+    setup_free_adapter(ads[1], 1, SYS_DVBT, SYS_UNDEFINED);
+    setup_free_adapter(ads[2], 2, SYS_DVBS, SYS_UNDEFINED);
+    // Both tuners hang off adapter 2, whose polarity conflicts with the
+    // request, so only the slave scan can take them.
+    ads[0].master_source = 2;
+    ads[1].master_source = 2;
+    for (size_t i = 0; i < std::size(ads); i++)
+        a[i] = &ads[i];
+
+    transponder tp;
+    tp.sys = SYS_DVBT;
+    tp.pol = 2; // conflicts with adapter 2's old_pol = 0
+    ASSERT(get_free_adapter(&tp) == 1,
+           "DVB-T slave request must prefer the T-only slave tuner");
+
+    for (auto &slot : a)
+        slot = nullptr;
+    return 0;
+}
+
 int main() {
     opts.log = 1;
     opts.debug = 255;
@@ -900,6 +1044,13 @@ int main() {
               "test compare_tunning_parameters detects delivery system changes");
     TEST_FUNC(test_manual_sys_and_close_resets_active_frontend(),
               "test manual_sys preset tracking and active_frontend close reset");
+    TEST_FUNC(test_get_free_adapter_prefers_first_gen(),
+              "test get_free_adapter prefers first-gen tuners, falls back "
+              "to second-gen");
+    TEST_FUNC(test_get_free_adapter_uninitialized_first_gen(),
+              "test get_free_adapter prefers uninitialized first-gen slots");
+    TEST_FUNC(test_get_free_adapter_slave_first_gen(),
+              "test get_free_adapter prefers first-gen slave tuners");
 
     return 0;
 }
