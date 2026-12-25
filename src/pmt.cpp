@@ -412,12 +412,15 @@ static uint64_t tp_key_of(adapter *ad) {
     mix(ad->tp.freq.value_or(0));
     mix(ad->tp.sys.value_or(SYS_UNDEFINED));
     mix(ad->tp.mtype.value_or(QAM_AUTO));
-    mix(ad->tp.pol.value_or(0));
+    // Presence matters: omitted pol selects a different switch bit.
+    mix(ad->tp.pol.has_value()
+            ? static_cast<int64_t>(ad->tp.pol.value()) + 1
+            : 0);
     mix(ad->tp.sr.value_or(0));
     mix(ad->tp.diseqc.value_or(0));
-    mix(ad->tp.plp_isi.value_or(-1) + 1);
-    mix(ad->tp.ds.value_or(-1) + 1);
-    mix(ad->tp.pls_code.value_or(-1) + 1);
+    mix(static_cast<int64_t>(ad->tp.plp_isi.value_or(-1)) + 1);
+    mix(static_cast<int64_t>(ad->tp.ds.value_or(-1)) + 1);
+    mix(static_cast<int64_t>(ad->tp.pls_code.value_or(-1)) + 1);
     mix(ad->tp.pls_mode.has_value()
             ? static_cast<int>(ad->tp.pls_mode.value()) + 1
             : 0);
@@ -2348,8 +2351,14 @@ int process_pat(int filter, unsigned char *b, int len, void *opaque) {
     // A PMT missing from the PAT is never stopped by the election, so
     // retire its CA registration here (cached PMTs hold none).
     for (SPMT *pmt : pmts)
-        if (pmt->adapter == ad->id && pmt->state != PMT_CACHED &&
-            seen_pmts[pmt->id] == 0) {
+        if (pmt->adapter == ad->id && seen_pmts[pmt->id] == 0) {
+            // The PAT is authoritative: a retired mapping loses its stamp.
+            {
+                std::lock_guard<SMutex> lock(pmt->mutex);
+                pmt->tp_key = 0;
+            }
+            if (pmt->state == PMT_CACHED)
+                continue;
             LOG("Caching PMT %d (%s) and filter %d as it is not "
                 "present in the new PAT",
                 pmt->id, pmt->name, pmt->filter);
@@ -2592,7 +2601,7 @@ int process_pmt(int filter, unsigned char *b, int len, void *opaque) {
         pmt_add_descriptors(pmt, pi, pi_len);
 
     es_len = 0;
-    bool es_truncated = false;
+    bool es_truncated = (9 + pi_len > pmt_len - 4);
     for (i = 9 + pi_len; i < pmt_len - 4; i += (es_len) + 5) // reading streams
     {
         es_len = (pmt_b[i + 3] & 0xF) * 256 + pmt_b[i + 4];
@@ -2619,7 +2628,7 @@ int process_pmt(int filter, unsigned char *b, int len, void *opaque) {
             pid, spid, spid, stype, isAC3 ? " [AC3]" : "", es_len, i,
             pmt->caids);
 
-        if ((es_len + i + 5 > pmt_len) || (es_len < 0)) {
+        if ((es_len + i + 5 > pmt_len - 4) || (es_len < 0)) {
             LOGM("pmt processing complete, es_len + i %d, len %d, es_len %d",
                  es_len + i, pmt_len, es_len);
             es_truncated = true;

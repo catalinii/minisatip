@@ -1410,6 +1410,51 @@ int test_dvb_is_psi_retune_stale_ecm() {
     return 0;
 }
 
+int test_dvb_is_psi_cached_pmt_retired() {
+    adapter *saved = a[0];
+    adapter ad{};
+    ad.id = 0;
+    ad.enabled = 1;
+    ad.type = ADAPTER_DVB;
+    ad.pids[0].pid = 107;
+    ad.pids[0].flags = PID_STATE_ACTIVE;
+    ad.pids[0].sid.insert(0);
+    a[0] = &ad;
+    ad.tp.freq = 11302000;
+    ad.tp.sys = SYS_DVBS2;
+    ad.tp.pol = 2;
+
+    ad.pat_filter = add_filter(ad.id, 0, (void *)process_pat, &ad,
+                               FILTER_PERMANENT | FILTER_CRC);
+    uint8_t pat[32];
+    uint8_t sec[64];
+    int pat_len = build_test_pat(pat, 11, 1, 100, 107);
+    ASSERT_EQUAL(process_pat(ad.pat_filter, pat, pat_len, &ad), 0,
+                 "initial PAT processed");
+    int f1 = add_filter(ad.id, 107, (void *)process_pmt, nullptr, 0);
+    int sec_len = build_test_pmt(sec, 100, 1, 200, 0x0650, 122, 200);
+    ASSERT_EQUAL(process_pmt(f1, sec, sec_len, nullptr), 0, "PMT parsed");
+    SPMT *pmt = get_all_pmt_for_sid(ad.id, 100);
+    ASSERT(pmt != nullptr, "PMT for sid 100 exists");
+
+    clear_pmt_for_adapter(ad.id);
+    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 1, "cached ECM pid is PSI pre-PAT");
+
+    // A newer PAT without this service retires the cached mapping.
+    pat_len = build_test_pat(pat, 11, 2, 101, 108);
+    ASSERT_EQUAL(process_pat(ad.pat_filter, pat, pat_len, &ad), 0,
+                 "retiring PAT processed");
+    ad.pat_processed = 0; // next tune, before its PAT
+    ASSERT_EQUAL(dvb_is_psi(&ad, 107), 0, "retired PMT pid is not PSI");
+    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0, "retired ECM pid is not PSI");
+
+    del_filter(get_pid_filter(ad.id, 108));
+    del_filter(ad.pat_filter);
+    pmt_del(pmt->id);
+    a[0] = saved;
+    return 0;
+}
+
 int test_dvb_is_psi_cached_pmt() {
     adapter *saved = a[0];
     adapter ad{};
@@ -1529,6 +1574,18 @@ int test_dvb_is_psi_cached_pmt() {
     ASSERT_EQUAL(dvb_is_psi(&ad, 107), 0, "truncated PMT pid is not PSI");
     ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0, "truncated ECM pid is not PSI");
 
+    // An ES length spilling into the CRC is also a truncated parse.
+    int f3 = add_filter(ad.id, 107, (void *)process_pmt, pmt, 0);
+    sec_len = build_test_pmt(sec, 100, 4, 200, 0x0650, 122, 200);
+    ASSERT_EQUAL(process_pmt(f3, sec, sec_len, pmt), 0, "PMT re-parsed");
+    sec_len = build_test_pmt(sec, 100, 5, 200, 0x0650, 122, 200);
+    sec[21] = 0xF0;
+    sec[22] = 0x02; // first ES info length spills into the CRC
+    ASSERT_EQUAL(process_pmt(f3, sec, sec_len, pmt), 0, "CRC-spill PMT");
+    clear_pmt_for_adapter(ad.id);
+    ASSERT_EQUAL(dvb_is_psi(&ad, 107), 0, "CRC-spill PMT pid is not PSI");
+    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0, "CRC-spill ECM pid is not PSI");
+
     del_filter(ad.pat_filter);
     pmt_del(pmt->id);
     a[0] = saved;
@@ -1590,6 +1647,8 @@ int main() {
               "test dvb_is_psi ignores stale ECM pids after retune");
     TEST_FUNC(test_dvb_is_psi_cached_pmt(),
               "test dvb_is_psi uses cached PMT and ECM pids before PAT");
+    TEST_FUNC(test_dvb_is_psi_cached_pmt_retired(),
+              "test dvb_is_psi ignores PMTs retired by a newer PAT");
 #endif
     return 0;
 }

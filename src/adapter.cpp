@@ -1397,7 +1397,8 @@ int compare_tunning_parameters(int aid, transponder *tp) {
          ad->tp.diseqc.value_or(0), ad->tp.pol.value_or(0),
          ad->tp.sr.value_or(0), ad->tp.mtype.value_or(QAM_AUTO), ad_sys);
     if ((abs(tp->freq.value_or(0) - ad->tp.freq.value_or(0)) > 1000) ||
-        tp->plp_isi != ad->tp.plp_isi ||
+        tp->plp_isi != ad->tp.plp_isi || tp->ds != ad->tp.ds ||
+        tp->pls_code != ad->tp.pls_code || tp->pls_mode != ad->tp.pls_mode ||
         get_absolute_source_for_adapter(aid, tp->diseqc.value_or(0), tp_sys) !=
             ad->tp.diseqc ||
         (tp_sys != SYS_UNDEFINED && tp_sys != ad_sys) ||
