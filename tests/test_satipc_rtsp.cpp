@@ -5,6 +5,7 @@
 #include "adapter.h"
 #include "dvb.h"
 #include "fake_satip_server.h"
+#include "httpc.h"
 #include "minisatip.h"
 #include "satipc.h"
 #include "socketworks.h"
@@ -17,6 +18,7 @@
 #include <fcntl.h>
 #include <linux/dvb/frontend.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <ranges>
 #include <string.h>
 #include <sys/socket.h>
@@ -779,6 +781,63 @@ static int dummy_timeout_action(sockets *s) {
     return 0;
 }
 
+int test_http_client_eof() {
+    int port = 0;
+    int srv = listen_on_loopback(&port);
+    ASSERT(srv >= 0, "loopback listener");
+    auto url = "http://127.0.0.1:" + std::to_string(port) + "/desc.xml";
+    ASSERT_EQUAL(http_client(url.data(), nullptr, nullptr), 0, "connect");
+    sockets *s = nullptr;
+    for (auto *candidate : sockets_pool)
+        if (candidate->close == (socket_action)http_client_close)
+            s = candidate;
+    ASSERT(s && s->read, "registered HTTP client");
+    auto *h = get_httpc(s->sid);
+    ASSERT(h && !h->eof, "connected client starts without EOF");
+
+    pollfd listener{srv, POLLIN, 0};
+    ASSERT(poll(&listener, 1, 2000) == 1, "client must reach listener");
+    int peer = accept(srv, nullptr, nullptr);
+    ASSERT(peer >= 0, "accept");
+    close(peer);
+    close(srv);
+    pollfd conn{s->sock, POLLIN, 0};
+    ASSERT(poll(&conn, 1, 2000) == 1, "peer must close");
+    char buf[16];
+    int bytes = -1;
+    s->read(s->sock, buf, sizeof(buf), s, &bytes);
+    ASSERT(bytes == 0 && h->eof, "only a clean close records EOF");
+    sockets_del(s->id);
+    ASSERT(!h->enabled && !h->allocated, "release client on close");
+    return 0;
+}
+
+static int test_http_client_setup_cleanup() {
+    char bad_host[] = "http://invalid host/desc.xml";
+    ASSERT(http_client(bad_host, nullptr, nullptr) != 0, "connect must fail");
+    auto *client = httpc[0];
+    ASSERT(client && !client->allocated && !client->enabled,
+           "failed connect must release the client");
+
+    int port = 0;
+    int srv = listen_on_loopback(&port);
+    ASSERT(srv >= 0, "loopback listener");
+    auto url = "http://127.0.0.1:" + std::to_string(port) + "/desc.xml";
+    const int before = count_open_fds();
+    const int rc = http_client(url.data(), nullptr, nullptr);
+    const int after = count_open_fds();
+    close(srv);
+    ASSERT(rc != 0, "registration must fail with a full socket table");
+    ASSERT(before >= 0 && before == after, "unregistered fd must be closed");
+    ASSERT(!client->allocated && !client->enabled,
+           "registration failure must release the client");
+
+    const int retry = http_client_add();
+    ASSERT_EQUAL(retry, client->id, "failed client slot must be reusable");
+    http_client_del(retry);
+    return 0;
+}
+
 // Only the expected entry is dropped: matches reset and reflag,
 // mismatches are left for whoever installed them.
 int test_satipc_drop_raced_socket() {
@@ -964,6 +1023,7 @@ int test_satipc_open_device_full_table_closes_untracked() {
     int extra = sockets_add(SOCK_TIMEOUT, NULL, 60, TYPE_UDP, NULL, NULL,
                             (socket_action)dummy_timeout_action);
     ASSERT(extra < 0, "table must be full");
+    TEST_FUNC(test_http_client_setup_cleanup(), "test HTTP setup cleanup");
 
     adapter ad = {};
     satipc sip = {};
@@ -1024,6 +1084,7 @@ int main() {
     strcpy(thread_info[thread_index].thread_name, "test_satipc_rtsp");
     _writev = writev;
 
+    TEST_FUNC(test_http_client_eof(), "test HTTP EOF detection");
     TEST_FUNC(test_rtsp_happy_loop(), "test full SETUP to TEARDOWN loop");
     TEST_FUNC(test_rtsp_503_recovery(), "test 503 tears down and recovers");
     TEST_FUNC(test_rtsp_403_setup_gives_up(), "test 403 on SETUP gives up");

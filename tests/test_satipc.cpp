@@ -28,6 +28,7 @@
 #include "httpc.h"
 #include <cstring>
 #include <fcntl.h>
+#include <string>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -179,19 +180,80 @@ int test_get_s2_url_no_multistream() {
     return 0;
 }
 
+static int fetch_description(Ssatip_xml_data &desc, std::string response,
+                             bool eof) {
+    sockets s{};
+    s.sid = http_client_add();
+    auto *h = get_httpc(s.sid);
+    ASSERT(h && !h->eof, "fresh client must start without EOF");
+    strcpy(h->host, "1.2.3.4");
+    h->action = satip_getxml_data;
+    h->opaque = &desc;
+
+    ASSERT(!response.empty(), "response must have a final byte");
+    const size_t last = response.size() - 1;
+    s.buf = reinterpret_cast<unsigned char *>(response.data());
+    s.rlen = static_cast<int>(last);
+    http_client_read(&s);
+    s.buf += last;
+    s.rlen = 1;
+    http_client_read(&s);
+    h->eof = eof;
+    http_client_close(&s);
+    ASSERT(!get_httpc(s.sid), "closing must release the client");
+    return 0;
+}
+
+static int configured_tuners() {
+    int count = 0;
+    for (int i = 0; i < MAX_ADAPTERS; ++i) {
+        auto *ad = get_adapter_slot(i);
+        if (ad && ad->type == ADAPTER_SATIP && satip[i] &&
+            !strcmp(satip[i]->sip, "1.2.3.4"))
+            ++count;
+    }
+    return count;
+}
+
 int test_satip_getxml_data_parsing() {
-    Ssatip_xml_data s = {};
-    strcpy(s.xml, "<satip:X_SATIPCAP>DVBS2-4,DVBT-2</satip:X_SATIPCAP>");
-    strcpy(s.url, "http://1.2.3.4/desc.xml");
-
-    Shttp_client h = {};
-    strcpy(h.host, "1.2.3.4");
-
-    satip_getxml_data(NULL, 0, &s, &h);
-
+    const std::string xml =
+        "<root><satip:X_SATIPCAP>DVBS2-4,DVBT-2</satip:X_SATIPCAP></root>";
+    const std::string header =
+        "HTTP/1.0 200 OK\r\nContent-Length: " + std::to_string(xml.size()) +
+        "\r\n\r\n";
+    Ssatip_xml_data s{};
+    TEST_FUNC(fetch_description(s, header + xml, false), "complete body");
     ASSERT(s.tuners[SYS_DVBS2] == 4, "Expected 4 tuners for DVBS2");
     ASSERT(s.tuners[SYS_DVBT] == 2, "Expected 2 tuners for DVBT");
+    ASSERT_EQUAL(configured_tuners(), 6, "initial configuration");
 
+    const std::string shorter =
+        "<root><satip:X_SATIPCAP>DVBS2-1</satip:X_SATIPCAP></root>";
+    const std::string no_length = "HTTP/1.0 200 OK\r\n\r\n";
+    for (const auto &response :
+         {header + xml.substr(0, xml.find(',')), header + shorter,
+          no_length + xml.substr(0, xml.find(',')),
+          no_length + shorter.substr(0, shorter.find("</root>")),
+          "HTTP/1.0 404 Not Found\r\n\r\n" + shorter,
+          "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" + shorter,
+          "HTTP/1.0 200 OK\r\nContent-Length: bad\r\n\r\n" + shorter,
+          no_length + shorter + std::string(4000, ' ')}) {
+        Ssatip_xml_data interrupted{};
+        TEST_FUNC(fetch_description(interrupted, response, true),
+                  "bad download");
+        ASSERT_EQUAL(configured_tuners(), 6,
+                     "preserve the previous configuration");
+    }
+    Ssatip_xml_data timed_out{};
+    TEST_FUNC(fetch_description(timed_out, no_length + shorter, false),
+              "timeout before EOF");
+    ASSERT_EQUAL(configured_tuners(), 6,
+                 "timeout cannot finalize an unframed body");
+    Ssatip_xml_data retry{};
+    TEST_FUNC(fetch_description(retry, no_length + shorter, true),
+              "complete close-delimited response");
+    ASSERT_EQUAL(configured_tuners(), 1,
+                 "a successful retry updates the tuners");
     return 0;
 }
 

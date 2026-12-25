@@ -74,6 +74,8 @@ Review the changes on the current branch against `master`
 - State set before success must reset on failure: fields assigned
   before an operation completes (active frontend set before open)
   need a reset on every failure and close path, not just the happy one.
+- Apply downloaded configuration only after validating the complete response.
+  Check that timeouts and interrupted transfers preserve the last good state.
 - Check driver semantics before designing fd lifetime: shared
   hardware constraints live in the driver source (single demod
   behind two frontends, `mfe_shared` EBUSY on second write-open);

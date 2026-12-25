@@ -18,10 +18,12 @@
  *
  */
 #include "httpc.h"
+#include "utils/content_length.h"
 #include "utils/logging/logging.h"
 
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 #define DEFAULT_LOG LOG_HTTP
 
@@ -35,7 +37,9 @@ int http_client_add() {
     }
     int i = h->id;
     std::lock_guard<SMutex> lock(h->mutex);
-    h->opaque = NULL;
+    h->action = nullptr;
+    h->opaque = nullptr;
+    h->eof = false;
     memset(h->host, 0, sizeof(h->host));
     memset(h->req, 0, sizeof(h->req));
     h->port = 0;
@@ -57,6 +61,44 @@ int http_client_del(int i) {
     h->allocated = false;
     LOGM("Stopping http client %d", i);
     return 0;
+}
+
+// HTTP/1.0 permits a response delimited by EOF. A timeout is not EOF.
+static int http_client_receive(int fd, void *buf, size_t len, void *opaque,
+                               int *received) {
+    *received = static_cast<int>(read(fd, buf, len));
+    if (*received == 0 && len > 0) {
+        auto *s = static_cast<sockets *>(opaque);
+        if (auto *h = get_httpc(s->sid))
+            h->eof = true;
+    }
+    return *received > 0;
+}
+
+std::optional<std::string_view> http_response_body(std::string_view response,
+                                                   bool eof) {
+    using namespace std::string_view_literals;
+    const auto end = response.find("\r\n\r\n");
+    if (end == std::string_view::npos)
+        return std::nullopt;
+    const auto header = response.substr(0, end);
+    const auto status = header.substr(0, header.find("\r\n"));
+    if (!(status.starts_with("HTTP/1.0 ") || status.starts_with("HTTP/1.1 ")) ||
+        !(status.substr(9) == "200" || status.substr(9).starts_with("200 ")))
+        return std::nullopt;
+
+    // This client requests HTTP/1.0 and has no transfer coding decoder.
+    for (auto part : header | std::views::split("\r\n"sv) | std::views::drop(1))
+        if (starts_with_case_insensitive(std::string_view(part),
+                                         "Transfer-Encoding:"))
+            return std::nullopt;
+
+    const auto body = response.substr(end + 4);
+    const auto length =
+        content_length(header, eof ? body.size() : std::string_view::npos);
+    if (!length || *length != body.size())
+        return std::nullopt;
+    return body;
 }
 
 int http_client_close(sockets *s) {
@@ -96,7 +138,7 @@ void http_client_read(sockets *s) {
     return;
 }
 
-int http_client(char *url, void *callback, void *opaque) {
+int http_client(char *url, http_client_action callback, void *opaque) {
     Shttp_client *h;
     int id;
     char *req;
@@ -127,19 +169,24 @@ int http_client(char *url, void *callback, void *opaque) {
         req = (char *)"/";
 
     sock = tcp_connect_src(h->host, h->port, NULL, 0, bind_dev_ip());
-    if (sock < 0)
-        LOG_AND_RETURN(1, "%s: connect to %s:%d failed", __FUNCTION__, h->host,
-                       h->port);
-    http_client_sock = sockets_add(sock, NULL, -1, TYPE_TCP | TYPE_CONNECT,
-                                   (socket_action)(void *)http_client_read,
-                                   (socket_action)http_client_close,
-                                   (socket_action)http_client_close);
-    if (http_client_sock < 0)
-        LOG_AND_RETURN(1, "%s: sockets_add failed", __FUNCTION__);
+    if (sock < 0) {
+        LOG("%s: connect to %s:%d failed", __FUNCTION__, h->host, h->port);
+        http_client_del(id);
+        return 1;
+    }
     h->opaque = opaque;
-    h->action = (http_client_action)callback;
-    set_sockets_sid(http_client_sock, id);
+    h->action = callback;
     safe_strncpy(h->req, req);
+    http_client_sock = sockets_add(sock, nullptr, id, TYPE_TCP | TYPE_CONNECT,
+                                   (socket_action)(void *)http_client_read,
+                                   (socket_action)http_client_close, nullptr);
+    if (http_client_sock < 0) {
+        close(sock);
+        http_client_del(id);
+        LOG_AND_RETURN(1, "%s: sockets_add failed", __FUNCTION__);
+    }
+    sockets_setread(http_client_sock,
+                    reinterpret_cast<void *>(http_client_receive));
     sockets_timeout(http_client_sock, 2000); // 2s timeout
     LOGM("%s url %s using handle %d s_id %d", __FUNCTION__, url, sock,
          http_client_sock);

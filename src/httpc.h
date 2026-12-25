@@ -14,7 +14,7 @@ typedef struct struct_http_client {
     std::atomic<bool> enabled{false};
     std::atomic<bool> allocated{false};
     SMutex mutex;
-    int state;
+    bool eof;
     http_client_action action;
     void *opaque;
     char host[64];
@@ -34,7 +34,9 @@ static inline Shttp_client *get_httpc(int i) {
     return (h && h->enabled) ? h : NULL;
 }
 
-int http_client(char *url, void *callback, void *opaque);
+std::optional<std::string_view> http_response_body(std::string_view response,
+                                                   bool eof);
+int http_client(char *url, http_client_action callback, void *opaque);
 int http_client_add();
 int http_client_del(int i);
 int http_client_close(sockets *s);
