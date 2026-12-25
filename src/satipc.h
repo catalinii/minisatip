@@ -90,6 +90,8 @@ typedef struct satip_xml_data {
     char host[64];
     int port;
     char xml[4000];
+    size_t xml_len;
+    bool failed;
     int tuners[MAX_DVBAPI_SYSTEMS];
 } Ssatip_xml_data;
 

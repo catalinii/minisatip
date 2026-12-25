@@ -2039,7 +2039,8 @@ std::string satipc_name(int aid, int) {
         return "";
 
     std::ostringstream ss;
-    ss << sip->sip << ":" << sip->sport << " @ " << str_transport_type[sip->transport_type];
+    ss << sip->sip << ":" << sip->sport << " @ "
+       << str_transport_type[sip->transport_type];
     return ss.str();
 }
 
@@ -2264,32 +2265,38 @@ const char *satip_delsys[] = {
     "DVBT2",     "TURBO", "DVBCC", "DVBC2", NULL,     NULL,    NULL,    NULL};
 
 int satip_getxml_data(void *data, int len, void *opaque, Shttp_client *h) {
-    Ssatip_xml_data *s = (Ssatip_xml_data *)opaque;
-    if (!data) // the socket will be closed, process the data;
-    {
-        char *sep, *eos;
+    auto *s = static_cast<Ssatip_xml_data *>(opaque);
+    if (s->failed)
+        return 0;
+    if (!data) {
+        const std::string_view response(s->xml, s->xml_len);
+        const auto body = http_response_body(response, h->eof);
+        if (!body) {
+            LOG("Incomplete or invalid HTTP response for %s", s->url);
+            return 0;
+        }
+        const auto start = body->find("<satip:X_SATIPCAP");
+        const auto tag = body->find('>', start);
+        const auto end = body->find("</satip:X_SATIPCAP>", tag);
+        if (end == std::string_view::npos ||
+            (body->contains("<root") &&
+             body->find("</root>", end) == std::string_view::npos)) {
+            LOG("Incomplete SAT>IP description for %s", s->url);
+            return 0;
+        }
+
         uint8_t order[MAX_DVBAPI_SYSTEMS];
         int i_order = 0;
         int i, j;
         safe_strncpy(s->host, h->host);
         s->port = 554;
-        sep = strstr(s->xml, "X-SATIP-RTSP-Port:");
-        if (sep) {
-            s->port = parse_int(sep + 18, 554);
-        }
-        sep = strstr(s->xml, "<satip:X_SATIPCAP");
-        if (sep)
-            sep = strstr(sep, ">");
-        if (!sep) {
-            LOG("No satipcap found for %s, XML:\n%s", s->url, s->xml);
-            return 0;
-        }
-        sep++;
-        eos = strchr(sep, '<');
-        if (eos)
-            *eos = 0;
+        const auto header = response.substr(0, response.size() - body->size());
+        constexpr std::string_view port_field = "X-SATIP-RTSP-Port:";
+        const auto port = header.find(port_field);
+        if (port != std::string_view::npos)
+            s->port = parse_int(header.substr(port + port_field.size()), 554);
 
-        auto arg = split(sep, ',');
+        auto arg = split(body->substr(tag + 1, end - tag - 1), ',');
         for (const auto &arg_item : arg) {
             size_t dash = arg_item.find('-');
             std::string_view system_name = (dash != std::string_view::npos)
@@ -2340,15 +2347,15 @@ int satip_getxml_data(void *data, int len, void *opaque, Shttp_client *h) {
             LOG("No change for satip xml: %s", s->url);
         return 0;
     }
-    size_t xml_len = strlen(s->xml);
-    size_t data_len = static_cast<size_t>(len);
-    if (data_len + xml_len >= sizeof(s->xml)) {
-        LOG("too much data from the satip server for URL %s", s->url);
+    if (len < 0 || static_cast<size_t>(len) >= sizeof(s->xml) - s->xml_len ||
+        memchr(data, 0, static_cast<size_t>(len))) {
+        s->failed = true;
+        LOG("Invalid or oversized response for %s", s->url);
         return 0;
     }
-    memcpy(s->xml + xml_len, data, data_len);
-    s->xml[xml_len + data_len] = 0;
-    DEBUGM("%s: %s", __FUNCTION__, s->xml);
+    memcpy(s->xml + s->xml_len, data, static_cast<size_t>(len));
+    s->xml_len += static_cast<size_t>(len);
+    s->xml[s->xml_len] = 0;
     return 0;
 }
 
@@ -2361,7 +2368,7 @@ int satip_getxml(void *) {
     for (i = 0; i < arg.size() && i < MAX_SATIP_XML; i++) {
         std::string url_str(arg[i]);
         safe_strncpy(sxd[i].url, url_str.c_str());
-        http_client(sxd[i].url, (void *)satip_getxml_data, &sxd[i]);
+        http_client(sxd[i].url, satip_getxml_data, &sxd[i]);
     }
     return 0;
 }
