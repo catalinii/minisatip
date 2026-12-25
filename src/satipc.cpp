@@ -236,12 +236,10 @@ int satipc_reply(sockets *s) {
     // tune(), update_pids() and satipc_commit() change this state under it
     std::lock_guard<SMutex> lock(ad->mutex);
 
-    if (!is_rtsp_response((char *)s->buf, s->rlen)) {
-        set_socket_new_buffer(s->id, 10240);
-        LOG("satipc: RTSP header not complete: %d len %zu\n%s", s->id,
-            strlen((const char *)s->buf), s->buf);
+    const int capacity =
+        sip->transport_type == SIP_TRANSPORT_TCP ? sip->tcp_size : 10240;
+    if (!socket_frame_ready(s, capacity, FrameType::RtspResponse))
         return 0;
-    }
     s->rlen = 0;
     sip->keep_adapter_open = false;
 
@@ -1339,7 +1337,8 @@ int satipc_tcp_read(int socket, void *buf, int len, sockets *ss, int *rb) {
                 reinterpret_cast<const char *>(rtsp),
                 static_cast<size_t>(sip->tcp_len - sip->tcp_pos));
             // The next read can compact this frame to the start of the buffer.
-            const int frame_size = rtsp_http_frame_size(data, sip->tcp_size);
+            const int frame_size = rtsp_http_frame_size(
+                data, sip->tcp_size, FrameType::RtspResponse);
             if (frame_size == 0)
                 break;
             if (frame_size < 0) {

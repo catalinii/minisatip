@@ -125,7 +125,7 @@ struct RtspFixture {
         satip[0] = &sip;
 
         rsock.sid = 0;
-        rsock.id = 1;
+        rsock.id = rtsp_id;
         rsock.sock = -1;
         rsock.buf = (unsigned char *)reply_buf;
         rsock.rlen = 0;
@@ -151,8 +151,7 @@ struct RtspFixture {
         satip[0] = saved_sip;
         if (pipefd[0] >= 0)
             close(pipefd[0]);
-        if (pipefd[1] >= 0)
-            close(pipefd[1]);
+        sockets_del(rtsp_id);
     }
 };
 
@@ -880,6 +879,34 @@ int test_satipc_tcp_rtsp_reply_no_crash() {
     return 0;
 }
 
+int test_satipc_control_reply_framing() {
+    RtspFixture fx;
+    if (fx.setup())
+        return 1;
+    fx.ad.sid_cnt = 0;
+    fx.sip.expect_reply = true;
+    auto &s = fx.rsock;
+    strcpy(fx.reply_buf, "RTSP/1.0 200 OK\r\nContent-Length: 4\r\n\r\nabc");
+    s.rlen = static_cast<int>(strlen(fx.reply_buf));
+    satipc_reply(&s);
+    ASSERT(fx.sip.expect_reply && !s.force_close && (s.flags & 1),
+           "wait for the final body byte");
+    s.buf[s.rlen++] = 'd';
+    s.buf[s.rlen] = 0;
+    satipc_reply(&s);
+    ASSERT(!fx.sip.expect_reply && !s.force_close, "dispatch a complete reply");
+
+    fx.sip.expect_reply = true;
+    constexpr char invalid[] = "RTSP/1.0 200 OK\r\nContent-Length: bad\r\n\r\n";
+    memcpy(s.buf, invalid, sizeof(invalid));
+    s.rlen = sizeof(invalid) - 1;
+    satipc_reply(&s);
+    ASSERT(s.force_close && s.rlen == 0 && fx.sip.expect_reply,
+           "reject invalid framing without dispatch");
+    fx.teardown();
+    return 0;
+}
+
 int test_satipc_tcp_invalid_content_length() {
     RtspFixture fx;
     if (fx.setup())
@@ -901,6 +928,7 @@ int test_satipc_tcp_invalid_content_length() {
                "invalid reply must not block future reads");
     }
     fx.teardown();
+    ASSERT(!get_sockets(fx.rtsp_id), "fixture must unregister the pipe");
     return 0;
 }
 
@@ -1120,6 +1148,7 @@ int main() {
               "test raced drop only releases its own socket");
     TEST_FUNC(test_satipc_tcp_rtsp_reply_no_crash(),
               "test TCP RTSP reply survives tmp socket");
+    TEST_FUNC(test_satipc_control_reply_framing(), "test RTSP control framing");
     TEST_FUNC(test_satipc_tcp_invalid_content_length(),
               "test TCP rejects invalid RTSP lengths");
     TEST_FUNC(test_satipc_tcp_partial_body(),

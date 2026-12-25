@@ -25,6 +25,7 @@
 #include "minisatip.h"
 #include "pmt.h"
 #include "socketworks.h"
+#include "utils/content_length.h"
 
 #include <arpa/inet.h>
 #include <atomic>
@@ -827,7 +828,7 @@ void _strncpy(char *dst, const char *src, int n) {
         dst[n - 1] = 0;
 }
 
-int rtsp_http_frame_size(std::string_view data, int capacity) {
+int rtsp_http_frame_size(std::string_view data, int capacity, FrameType type) {
     using namespace std::string_view_literals;
     if (capacity < 0 || data.size() > static_cast<size_t>(capacity))
         return -1;
@@ -837,63 +838,36 @@ int rtsp_http_frame_size(std::string_view data, int capacity) {
     if (end == std::string_view::npos)
         return data.size() == static_cast<size_t>(capacity) ? -1 : 0;
 
-    const auto header_size = end + delimiter.size();
-    const auto header = data.substr(0, end);
-    if (header.contains('\0'))
-        return -1;
-
-    constexpr auto field = "Content-Length:"sv;
-    size_t body_size = 0;
-    bool have_length = false;
-    for (auto part :
-         header | std::views::split("\r\n"sv) | std::views::drop(1)) {
-        const std::string_view line(part);
-        if (!starts_with_case_insensitive(line, field))
-            continue;
-        const auto value = line.substr(field.size());
-        const auto first = value.find_first_not_of(" \t");
-        if (have_length || first == std::string_view::npos)
+    const bool http = data.starts_with("GET ") || data.starts_with("HEAD ") ||
+                      data.starts_with("POST ");
+    switch (type) {
+    case FrameType::HttpRequest:
+        if (!http)
             return -1;
-        have_length = true;
-        const auto last = value.data() + value.find_last_not_of(" \t") + 1;
-        const auto [ptr, ec] =
-            std::from_chars(value.data() + first, last, body_size);
-        if (ec != std::errc{} || ptr != last)
+        break;
+    case FrameType::RtspOrHttpRequest:
+        if (!http && !data.starts_with("OPTIONS ") &&
+            !data.starts_with("DESCRIBE ") && !data.starts_with("SETUP ") &&
+            !data.starts_with("PLAY ") && !data.starts_with("TEARDOWN "))
             return -1;
+        break;
+    case FrameType::RtspResponse:
+        if (!data.starts_with("RTSP/1."))
+            return -1;
+        break;
     }
 
+    const auto header_size = end + delimiter.size();
+    const auto header = data.substr(0, end);
+    const auto length = content_length(header, 0);
+    if (!length)
+        return -1;
+    const size_t body_size = *length;
     if (body_size > static_cast<size_t>(capacity) - header_size)
         return -1;
     if (body_size > data.size() - header_size)
         return 0;
     return static_cast<int>(header_size + body_size);
-}
-
-int is_rtsp_http_header(char *buf, int len, const char *start[], int lstart) {
-    if (len <= 0)
-        return 0;
-    const std::string_view data(buf, static_cast<size_t>(len));
-    for (int i = 0; i < lstart; i++) {
-        if (data.starts_with(start[i]))
-            return rtsp_http_frame_size(data, len) > 0;
-    }
-    return 0;
-}
-
-int is_rtsp_response(char *buf, int len) {
-    const char *start[] = {"RTSP/1."};
-    return is_rtsp_http_header(buf, len, start, 1);
-}
-
-int is_http_request(char *buf, int len) {
-    const char *start[] = {"GET ", "HEAD ", "POST "};
-    return is_rtsp_http_header(buf, len, start, 3);
-}
-
-int is_rtsp_request(char *buf, int len) {
-    const char *start[] = {"OPTIONS ", "DESCRIBE ", "SETUP ", "PLAY ",
-                           "TEARDOWN "};
-    return is_rtsp_http_header(buf, len, start, 5);
 }
 
 int is_byte_array_empty(uint8_t *b, int len) {

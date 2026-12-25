@@ -105,8 +105,7 @@ int test_escape_json_string() {
     // Standard RFC 8259 escapes: quotes, backslash, control chars, DEL.
     char s1[] = "a\"b\\c\n\r\t\b\f\x01\x1f\x7fZ";
     int n = escape_json_string(dest, sizeof(dest), s1, (int)strlen(s1));
-    const char *exp1 =
-        "\"a\\\"b\\\\c\\n\\r\\t\\b\\f\\u0001\\u001F\\u007FZ\"";
+    const char *exp1 = "\"a\\\"b\\\\c\\n\\r\\t\\b\\f\\u0001\\u001F\\u007FZ\"";
     ASSERT(strcmp(dest, exp1) == 0, "RFC 8259 escape sequence mismatch");
     ASSERT(n == (int)strlen(exp1), "returned length should match strlen(dest)");
 
@@ -135,12 +134,14 @@ int test_escape_json_string() {
     ASSERT(n5 == 4, "returned length for \"\\\"\" should be 4");
     free(fit5);
 
-    // Multibyte UTF-8 must not be split on truncation; invalid high byte -> U+FFFD.
+    // Multibyte UTF-8 must not be split on truncation; invalid high byte ->
+    // U+FFFD.
     char utf8_src[] = "A\xC3\xBC";
     char utf8_trunc[5];
     escape_json_string(utf8_trunc, 5, utf8_src, 3);
-    ASSERT(strcmp(utf8_trunc, "\"A\"") == 0,
-           "2-byte UTF-8 char that does not fit in remaining 1 byte is omitted");
+    ASSERT(
+        strcmp(utf8_trunc, "\"A\"") == 0,
+        "2-byte UTF-8 char that does not fit in remaining 1 byte is omitted");
     char bad_utf8[] = "A\xFFZ";
     escape_json_string(dest, sizeof(dest), bad_utf8, 3);
     ASSERT(strcmp(dest, "\"A\xEF\xBF\xBDZ\"") == 0,
@@ -203,10 +204,33 @@ int test_read_http_mmi_json() {
     ASSERT(captured_http.find("Access-Control-Allow-Origin: *\r\n") !=
                std::string::npos,
            "missing CORS header on /mmi.json");
-    ASSERT(captured_http.find(
-               "\r\n\r\n{\n\"last_changed\":0,\n\"last_seq\":0,\n"
-               "\"messages\":[]\n}\n") != std::string::npos,
-           "missing expected JSON body on /mmi.json");
+    ASSERT(
+        captured_http.find("\r\n\r\n{\n\"last_changed\":0,\n\"last_seq\":0,\n"
+                           "\"messages\":[]\n}\n") != std::string::npos,
+        "missing expected JSON body on /mmi.json");
+    return 0;
+}
+
+int test_incomplete_and_invalid_requests() {
+    for (auto read_request : {read_http, read_rtsp}) {
+        sockets s{};
+        s.sid = -1;
+        char partial[] = "POST / HTTP/1.0\r\nContent-Length: 4\r\n\r\nabc";
+        s.buf = reinterpret_cast<uint8_t *>(partial);
+        s.rlen = sizeof(partial) - 1;
+        read_request(&s);
+        ASSERT(!s.force_close && (s.flags & 1), "keep a partial request");
+        ASSERT_EQUAL(s.rlen, sizeof(partial) - 1, "keep all received bytes");
+        ASSERT(!memcmp(s.buf, partial, sizeof(partial)),
+               "preserve the request");
+
+        char invalid[] = "POST / HTTP/1.0\r\nContent-Length: bad\r\n\r\n";
+        memcpy(s.buf, invalid, sizeof(invalid));
+        s.rlen = sizeof(invalid) - 1;
+        read_request(&s);
+        ASSERT(s.force_close && s.rlen == 0,
+               "discard invalid framing and close");
+    }
     return 0;
 }
 
@@ -215,6 +239,7 @@ int main() {
     TEST_FUNC(test_log_module_mask(), "test -l/-v module name to log bit");
     TEST_FUNC(test_version_var_eval(), "test $version$ expansion");
     TEST_FUNC(test_escape_json_string(), "test escape_json_string()");
+    TEST_FUNC(test_incomplete_and_invalid_requests(), "test request framing");
     TEST_FUNC(test_read_http_mmi_json(), "test GET /mmi.json via read_http()");
 
     return 0;
