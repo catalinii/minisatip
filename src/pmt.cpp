@@ -398,14 +398,14 @@ bool pmt_is_ecm_pid(adapter *ad, int pid) {
     return false;
 }
 
-// Losslessly packs ad->tp into 128 bits, under its lock; 0 if unstamped.
-static unsigned __int128 tp_key_of(adapter *ad) {
+// Losslessly packs ad->tp into 128 bits, under its lock; zero if unstamped.
+static STpKey tp_key_of(adapter *ad) {
     std::lock_guard<SMutex> lock(ad->mutex);
     int freq = ad->tp.freq.value_or(0);
     int sr = ad->tp.sr.value_or(0);
     int sys = ad->tp.sys.value_or(SYS_UNDEFINED);
     int mtype = ad->tp.mtype.value_or(QAM_AUTO);
-    int diseqc = ad->tp.diseqc.value_or(0);
+    int src = ad->tp.diseqc.value_or(0);
     int plp = ad->tp.plp_isi.value_or(-1);
     int ds = ad->tp.ds.value_or(-1);
     int pls_code = ad->tp.pls_code.value_or(-1);
@@ -416,30 +416,29 @@ static unsigned __int128 tp_key_of(adapter *ad) {
                        : 0;
     if (freq <= 0 || freq >= (1 << 28) || sr < 0 || sr >= (1 << 28) ||
         sys < 0 || sys >= 64 || mtype < 0 || mtype >= 64 || pol > 5 ||
-        diseqc < 0 || diseqc > 255 || plp < -1 || plp >= 65535 ||
-        ds < -1 || ds >= 511 || pls_code < -1 || pls_code >= 524287 ||
+        src < 0 || src > 255 || plp < -1 || plp >= 65535 ||
+        ds < -1 || ds >= 255 || pls_code < -1 || pls_code >= 524287 ||
         pls_mode > 3)
-        return 0;
-    unsigned __int128 key = 0;
-    auto field = [&key](uint64_t v, int bits) { key = (key << bits) | v; };
-    field(freq, 28);
-    field(sr, 28);
-    field(sys, 6);
-    field(mtype, 6);
-    field(pol, 4);
-    field(diseqc, 8);
-    field(plp + 1, 16);
-    field(ds + 1, 9);
-    field(pls_code + 1, 19);
-    field(pls_mode, 3);
+        return {};
+    STpKey key;
+    key.hi = (static_cast<uint64_t>(freq) << 36) |
+             (static_cast<uint64_t>(sr) << 8) |
+             (static_cast<uint64_t>(sys) << 2);
+    key.lo = static_cast<uint64_t>(mtype);
+    key.lo = (key.lo << 4) | static_cast<uint64_t>(pol);
+    key.lo = (key.lo << 8) | static_cast<uint64_t>(src);
+    key.lo = (key.lo << 16) | static_cast<uint64_t>(plp + 1);
+    key.lo = (key.lo << 8) | static_cast<uint64_t>(ds + 1);
+    key.lo = (key.lo << 19) | static_cast<uint64_t>(pls_code + 1);
+    key.lo = (key.lo << 3) | static_cast<uint64_t>(pls_mode);
     return key;
 }
 
 bool pmt_is_cached_psi_pid(adapter *ad, int pid) {
     if (!ad || pid < 32 || pid >= 0x1FFF || ad->pat_processed)
         return false;
-    unsigned __int128 cur = tp_key_of(ad);
-    if (!cur)
+    STpKey cur = tp_key_of(ad);
+    if (cur == STpKey{})
         return false;
     for (SPMT *pmt : pmts) {
         // try_lock: never block a tune on a PMT being torn down.
@@ -1842,7 +1841,7 @@ int pmt_add(int aid, int sid, int pmt_pid) {
     pmt->version = -1;
     pmt->state = PMT_STOPPED;
     pmt->ecm_stale = false;
-    pmt->tp_key = 0;
+    pmt->tp_key = {};
     // PMT slots are reused: drop the previous key.
     pmt->cw.store(nullptr);
     pmt->opaque = NULL;
@@ -2363,7 +2362,7 @@ int process_pat(int filter, unsigned char *b, int len, void *opaque) {
             // The PAT is authoritative: a retired mapping loses its stamp.
             {
                 std::lock_guard<SMutex> lock(pmt->mutex);
-                pmt->tp_key = 0;
+                pmt->tp_key = {};
             }
             if (pmt->state == PMT_CACHED)
                 continue;
@@ -2654,12 +2653,12 @@ int process_pmt(int filter, unsigned char *b, int len, void *opaque) {
     if (pcr_pid > 0 && pcr_pid < 8191)
         pmt_add_stream_pid(pmt, pcr_pid, 0, false, false);
 
-    unsigned __int128 tp_key = tp_key_of(ad);
+    STpKey tp_key = tp_key_of(ad);
     {
         std::lock_guard<SMutex> lock(pmt->mutex);
         pmt->ecm_stale = false;
         // A truncated ES loop leaves a partial PMT: publish no stamp.
-        pmt->tp_key = es_truncated ? 0 : tp_key;
+        pmt->tp_key = es_truncated ? STpKey{} : tp_key;
     }
 
     if (was_running) {

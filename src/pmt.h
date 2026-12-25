@@ -126,6 +126,12 @@ typedef struct struct_pmt_ca {
     std::vector<uint8_t> private_data;
 } SPMTCA;
 
+// Tuning arguments losslessly packed into 128 bits; zero is unstamped.
+typedef struct struct_tp_key {
+    uint64_t hi = 0, lo = 0;
+    bool operator==(const struct_tp_key &) const = default;
+} STpKey;
+
 typedef struct struct_pmt {
     std::atomic<bool> enabled{false};
     std::atomic<bool> allocated{false};
@@ -173,7 +179,7 @@ typedef struct struct_pmt {
     char state; // PMT state (PMT_STOPPED, PMT_STARTING, PMT_RUNNING,
                 // PMT_STOPPING)
     bool ecm_stale{false}; // Cleared on parse; guards revived ECM routing.
-    unsigned __int128 tp_key = 0; // Packed tuning args; 0 is unstamped.
+    STpKey tp_key; // Packed tuning arguments; zero is unstamped.
     char best;  // elected into the active set this election
     int filter;
     int64_t start_time;

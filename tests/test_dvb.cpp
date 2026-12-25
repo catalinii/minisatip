@@ -1558,7 +1558,7 @@ int test_dvb_is_psi_cached_pmt() {
     ad.pat_processed = 0;
 
     // A cached PMT without a stamp is never trusted.
-    pmt->tp_key = 0;
+    pmt->tp_key = {};
     ASSERT_EQUAL(dvb_is_psi(&ad, 107), 0, "unstamped PMT pid is not PSI");
     ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0, "unstamped ECM pid is not PSI");
 
