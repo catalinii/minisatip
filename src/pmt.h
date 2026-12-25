@@ -173,7 +173,7 @@ typedef struct struct_pmt {
     char state; // PMT state (PMT_STOPPED, PMT_STARTING, PMT_RUNNING,
                 // PMT_STOPPING)
     bool ecm_stale{false}; // Cleared on parse; guards revived ECM routing.
-    uint64_t tp_key = 0; // Packed tuning arguments; 0 means unstamped.
+    unsigned __int128 tp_key = 0; // Packed tuning args; 0 is unstamped.
     char best;  // elected into the active set this election
     int filter;
     int64_t start_time;

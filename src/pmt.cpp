@@ -398,39 +398,47 @@ bool pmt_is_ecm_pid(adapter *ad, int pid) {
     return false;
 }
 
-// Packs the tuning arguments of ad->tp into one key, under its lock.
-static uint64_t tp_key_of(adapter *ad) {
+// Losslessly packs ad->tp into 128 bits, under its lock; 0 if unstamped.
+static unsigned __int128 tp_key_of(adapter *ad) {
     std::lock_guard<SMutex> lock(ad->mutex);
-    if (ad->tp.freq.value_or(0) <= 0)
-        return 0;
-    uint64_t key = 14695981039346656037ULL; // FNV-1a offset basis
-    auto mix = [&key](int64_t v) {
-        key ^= static_cast<uint64_t>(v) + 0x9E3779B97F4A7C15ULL;
-        key *= 1099511628211ULL; // FNV prime
-        key ^= key >> 29;
-    };
-    mix(ad->tp.freq.value_or(0));
-    mix(ad->tp.sys.value_or(SYS_UNDEFINED));
-    mix(ad->tp.mtype.value_or(QAM_AUTO));
+    int freq = ad->tp.freq.value_or(0);
+    int sr = ad->tp.sr.value_or(0);
+    int sys = ad->tp.sys.value_or(SYS_UNDEFINED);
+    int mtype = ad->tp.mtype.value_or(QAM_AUTO);
+    int diseqc = ad->tp.diseqc.value_or(0);
+    int plp = ad->tp.plp_isi.value_or(-1);
+    int ds = ad->tp.ds.value_or(-1);
+    int pls_code = ad->tp.pls_code.value_or(-1);
     // Presence matters: omitted pol selects a different switch bit.
-    mix(ad->tp.pol.has_value()
-            ? static_cast<int64_t>(ad->tp.pol.value()) + 1
-            : 0);
-    mix(ad->tp.sr.value_or(0));
-    mix(ad->tp.diseqc.value_or(0));
-    mix(static_cast<int64_t>(ad->tp.plp_isi.value_or(-1)) + 1);
-    mix(static_cast<int64_t>(ad->tp.ds.value_or(-1)) + 1);
-    mix(static_cast<int64_t>(ad->tp.pls_code.value_or(-1)) + 1);
-    mix(ad->tp.pls_mode.has_value()
-            ? static_cast<int>(ad->tp.pls_mode.value()) + 1
-            : 0);
-    return key ? key : 1;
+    int pol = ad->tp.pol.has_value() ? ad->tp.pol.value() + 1 : 0;
+    int pls_mode = ad->tp.pls_mode.has_value()
+                       ? static_cast<int>(ad->tp.pls_mode.value()) + 1
+                       : 0;
+    if (freq <= 0 || freq >= (1 << 28) || sr < 0 || sr >= (1 << 28) ||
+        sys < 0 || sys >= 64 || mtype < 0 || mtype >= 64 || pol > 5 ||
+        diseqc < 0 || diseqc > 255 || plp < -1 || plp >= 65535 ||
+        ds < -1 || ds >= 511 || pls_code < -1 || pls_code >= 524287 ||
+        pls_mode > 3)
+        return 0;
+    unsigned __int128 key = 0;
+    auto field = [&key](uint64_t v, int bits) { key = (key << bits) | v; };
+    field(freq, 28);
+    field(sr, 28);
+    field(sys, 6);
+    field(mtype, 6);
+    field(pol, 4);
+    field(diseqc, 8);
+    field(plp + 1, 16);
+    field(ds + 1, 9);
+    field(pls_code + 1, 19);
+    field(pls_mode, 3);
+    return key;
 }
 
 bool pmt_is_cached_psi_pid(adapter *ad, int pid) {
     if (!ad || pid < 32 || pid >= 0x1FFF || ad->pat_processed)
         return false;
-    uint64_t cur = tp_key_of(ad);
+    unsigned __int128 cur = tp_key_of(ad);
     if (!cur)
         return false;
     for (SPMT *pmt : pmts) {
@@ -2646,7 +2654,7 @@ int process_pmt(int filter, unsigned char *b, int len, void *opaque) {
     if (pcr_pid > 0 && pcr_pid < 8191)
         pmt_add_stream_pid(pmt, pcr_pid, 0, false, false);
 
-    uint64_t tp_key = tp_key_of(ad);
+    unsigned __int128 tp_key = tp_key_of(ad);
     {
         std::lock_guard<SMutex> lock(pmt->mutex);
         pmt->ecm_stale = false;
