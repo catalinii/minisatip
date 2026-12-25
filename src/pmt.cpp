@@ -409,11 +409,14 @@ static bool pmt_tp_matches(const STpFingerprint &fp,
         return false;
     if (cur.sys != SYS_UNDEFINED && cur.sys != fp.sys)
         return false;
-    if (cur.pol > 0 && cur.pol != fp.pol)
+    if (fp.pol != cur.pol)
         return false;
     if (cur.sr > 1000 && fp.sr > 1000 && cur.sr != fp.sr)
         return false;
     if (fp.diseqc != cur.diseqc)
+        return false;
+    if (fp.ds != cur.ds || fp.pls_code != cur.pls_code ||
+        fp.pls_mode != cur.pls_mode)
         return false;
     if (cur.mtype != QAM_AUTO && fp.mtype != QAM_AUTO &&
         cur.mtype != fp.mtype)
@@ -432,22 +435,25 @@ static STpFingerprint tp_fingerprint_of(adapter *ad) {
     fp.sr = ad->tp.sr.value_or(0);
     fp.diseqc = ad->tp.diseqc.value_or(0);
     fp.plp_isi = ad->tp.plp_isi.value_or(-1);
+    fp.ds = ad->tp.ds.value_or(-1);
+    fp.pls_code = ad->tp.pls_code.value_or(-1);
+    fp.pls_mode = ad->tp.pls_mode.has_value()
+                      ? static_cast<int>(ad->tp.pls_mode.value())
+                      : -1;
     fp.valid = fp.freq > 0;
     return fp;
 }
 
 bool pmt_is_cached_psi_pid(adapter *ad, int pid) {
-    if (!ad || pid < 32 || pid >= 0x1FFF)
+    if (!ad || pid < 32 || pid >= 0x1FFF || ad->pat_processed)
         return false;
     STpFingerprint cur = tp_fingerprint_of(ad);
     if (!cur.valid)
         return false;
     for (SPMT *pmt : pmts) {
-        if (pmt->adapter != ad->id || pmt->state != PMT_CACHED)
-            continue;
         // try_lock: never block a tune on a PMT being torn down.
         std::unique_lock<SMutex> lock(pmt->mutex, std::try_to_lock);
-        if (!lock.owns_lock() || pmt->adapter != ad->id ||
+        if (!lock.owns_lock() || !pmt->enabled || pmt->adapter != ad->id ||
             pmt->state != PMT_CACHED || !pmt_tp_matches(pmt->tp_fp, cur))
             continue;
         if (pmt->pid == pid)
@@ -2606,6 +2612,7 @@ int process_pmt(int filter, unsigned char *b, int len, void *opaque) {
         pmt_add_descriptors(pmt, pi, pi_len);
 
     es_len = 0;
+    bool es_truncated = false;
     for (i = 9 + pi_len; i < pmt_len - 4; i += (es_len) + 5) // reading streams
     {
         es_len = (pmt_b[i + 3] & 0xF) * 256 + pmt_b[i + 4];
@@ -2635,6 +2642,7 @@ int process_pmt(int filter, unsigned char *b, int len, void *opaque) {
         if ((es_len + i + 5 > pmt_len) || (es_len < 0)) {
             LOGM("pmt processing complete, es_len + i %d, len %d, es_len %d",
                  es_len + i, pmt_len, es_len);
+            es_truncated = true;
             break;
         }
 
@@ -2653,7 +2661,8 @@ int process_pmt(int filter, unsigned char *b, int len, void *opaque) {
     {
         std::lock_guard<SMutex> lock(pmt->mutex);
         pmt->ecm_stale = false;
-        pmt->tp_fp = tp_fp;
+        // A truncated ES loop leaves a partial PMT: publish no stamp.
+        pmt->tp_fp = es_truncated ? STpFingerprint{} : tp_fp;
     }
 
     if (was_running) {

@@ -136,6 +136,9 @@ typedef struct struct_tp_fingerprint {
     int sr = 0;
     int diseqc = 0;
     int plp_isi = -1;
+    int ds = -1;
+    int pls_code = -1;
+    int pls_mode = -1;
 } STpFingerprint;
 
 typedef struct struct_pmt {
