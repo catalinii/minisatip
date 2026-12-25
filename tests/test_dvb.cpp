@@ -1409,6 +1409,105 @@ int test_dvb_is_psi_retune_stale_ecm() {
     a[0] = saved;
     return 0;
 }
+
+int test_dvb_is_psi_cached_pmt() {
+    adapter *saved = a[0];
+    adapter ad{};
+    ad.id = 0;
+    ad.enabled = 1;
+    ad.type = ADAPTER_DVB;
+    ad.pids[0].pid = 107;
+    ad.pids[0].flags = PID_STATE_ACTIVE;
+    ad.pids[0].sid.insert(0);
+    a[0] = &ad;
+    ad.tp.freq = 11302000;
+    ad.tp.sys = SYS_DVBS2;
+    ad.tp.mtype = QAM_64;
+    ad.tp.pol = 2;
+    ad.tp.sr = 22000000;
+    ad.tp.diseqc = 1;
+
+    ad.pat_filter = add_filter(ad.id, 0, (void *)process_pat, &ad,
+                               FILTER_PERMANENT | FILTER_CRC);
+    uint8_t pat[32];
+    uint8_t sec[64];
+    int pat_len = build_test_pat(pat, 11, 1, 100, 107);
+    ASSERT_EQUAL(process_pat(ad.pat_filter, pat, pat_len, &ad), 0,
+                 "initial PAT processed");
+    int f1 = add_filter(ad.id, 107, (void *)process_pmt, nullptr, 0);
+    int sec_len = build_test_pmt(sec, 100, 1, 200, 0x0650, 122, 200);
+    ASSERT_EQUAL(process_pmt(f1, sec, sec_len, nullptr), 0, "PMT parsed");
+    SPMT *pmt = get_all_pmt_for_sid(ad.id, 100);
+    ASSERT(pmt != nullptr, "PMT for sid 100 exists");
+    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 1, "parsed ECM pid is PSI");
+
+    // A deduped re-parse under other tuning must not re-stamp the PMT.
+    ad.tp.freq = 11800000;
+    ASSERT_EQUAL(process_pmt(f1, sec, sec_len, pmt), 0,
+                 "same-version PMT deduped");
+    ad.tp.freq = 11302000;
+
+    // Next same-transponder tune: PMTs are cached before update_pids.
+    clear_pmt_for_adapter(ad.id);
+    ASSERT_EQUAL(pmt->state, PMT_CACHED, "PMT is cached after clear");
+    ASSERT_EQUAL(dvb_is_psi(&ad, 107), 1, "cached PMT pid is PSI pre-PAT");
+    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 1, "cached ECM pid is PSI pre-PAT");
+    ASSERT_EQUAL(dvb_is_psi(&ad, 200), 0, "cached ES pid is not PSI");
+    ASSERT_EQUAL(dvb_is_psi(&ad, 999), 0, "unknown pid is not PSI");
+
+    adapter other{};
+    other.id = 1;
+    other.tp = ad.tp;
+    ASSERT_EQUAL(dvb_is_psi(&other, 107), 0,
+                 "cached PMT pid on another adapter is not PSI");
+    ASSERT_EQUAL(dvb_is_psi(&other, 122), 0,
+                 "cached ECM pid on another adapter is not PSI");
+
+    // A retune to a different transponder must not trust the cache.
+    ad.tp.freq.value() += 500;
+    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 1,
+                 "cached ECM pid is PSI within the freq tolerance");
+    ad.tp.freq.value() += 500;
+    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 1,
+                 "cached ECM pid is PSI at the freq tolerance edge");
+    ad.tp.freq.value() += 1;
+    ASSERT_EQUAL(dvb_is_psi(&ad, 107), 0,
+                 "cached PMT pid is not PSI on a different transponder");
+    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0,
+                 "cached ECM pid is not PSI on a different transponder");
+    ad.tp.freq = 11302000;
+
+    // Each remaining fingerprint field must discriminate on its own.
+    ad.tp.pol = 1;
+    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0, "pol mismatch is not PSI");
+    ad.tp.pol = 2;
+    ad.tp.sr = 27500000;
+    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0, "sr mismatch is not PSI");
+    ad.tp.sr = 22000000;
+    ad.tp.sys = SYS_DVBS;
+    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0, "sys mismatch is not PSI");
+    ad.tp.sys = SYS_DVBS2;
+    ad.tp.mtype = QAM_256;
+    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0, "mtype mismatch is not PSI");
+    ad.tp.mtype = QAM_64;
+    ad.tp.diseqc = 2;
+    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0, "diseqc mismatch is not PSI");
+    ad.tp.diseqc = 1;
+    ad.tp.plp_isi = 1;
+    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0, "plp mismatch is not PSI");
+    ad.tp.plp_isi = std::nullopt;
+    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 1, "restored tuning is PSI again");
+
+    // A cached PMT without a stamp is never trusted.
+    pmt->tp_fp = {};
+    ASSERT_EQUAL(dvb_is_psi(&ad, 107), 0, "unstamped PMT pid is not PSI");
+    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0, "unstamped ECM pid is not PSI");
+
+    del_filter(ad.pat_filter);
+    pmt_del(pmt->id);
+    a[0] = saved;
+    return 0;
+}
 #endif
 
 int main() {
@@ -1463,6 +1562,8 @@ int main() {
               "test dvb_is_psi routes active PMT ECM pids to PSI filter");
     TEST_FUNC(test_dvb_is_psi_retune_stale_ecm(),
               "test dvb_is_psi ignores stale ECM pids after retune");
+    TEST_FUNC(test_dvb_is_psi_cached_pmt(),
+              "test dvb_is_psi uses cached PMT and ECM pids before PAT");
 #endif
     return 0;
 }
