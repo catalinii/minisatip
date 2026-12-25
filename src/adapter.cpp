@@ -1022,6 +1022,7 @@ int update_pids(int aid) {
             ad->pids[i].fd = 0;
             ad->pids[i].filter = -1;
             ad->pids[i].pmt = -1;
+            ad->pids[i].psi_cached = false;
             ad->pids[i].order = 0;
             ad->pids[i].flags = 0;
             ad->pids[i].packets2 = 0;
@@ -1041,6 +1042,35 @@ int update_pids(int aid) {
             if (ad->pids[i].flags == PID_STATE_NEW)
                 pmt_pid_add(ad, ad->pids[i].pid);
     }
+
+    // A pid opened as PSI only via the cache is reopened once the PAT
+    // is authoritative and no longer classifies it as PSI.
+    if (ad->pat_processed && ad->set_pid && ad->del_filters)
+        for (i = 0; i < MAX_PIDS; i++) {
+            SPid *p = &ad->pids[i];
+            if (p->flags != PID_STATE_ACTIVE || !p->psi_cached)
+                continue;
+            if (get_pid_filter(aid, p->pid) >= 0 ||
+                pmt_is_ecm_pid(ad, p->pid)) {
+                p->psi_cached = false;
+                continue;
+            }
+            if (p->fd > 0 && ad->del_filters(ad, p->fd, p->pid)) {
+                LOG0("failed to remove cached PSI pid %d", p->pid);
+                rv = 1;
+                continue;
+            }
+            int nfd = ad->set_pid(ad, p->pid);
+            p->psi_cached = false;
+            if (nfd < 0) {
+                p->fd = 0;
+                p->flags = PID_STATE_NEW;
+                if (ad->active_pids > 0)
+                    ad->active_pids--;
+                rv = 1;
+            } else
+                p->fd = nfd;
+        }
 #endif
 
     for (i = 0; i < MAX_PIDS; i++)
@@ -1056,6 +1086,12 @@ int update_pids(int aid) {
 
             if (ad->pids[i].fd <= 0) {
                 int pid = ad->pids[i].pid;
+#ifndef DISABLE_PMT
+                ad->pids[i].psi_cached =
+                    pid >= 32 && get_pid_filter(aid, pid) < 0 &&
+                    !pmt_is_ecm_pid(ad, pid) &&
+                    pmt_is_cached_psi_pid(ad, pid);
+#endif
                 // For pids=all emulation add just the PAT pid. process_pmt will
                 // add the other pids
                 if (opts.emulate_pids_all && pid == 8192)
@@ -1193,6 +1229,10 @@ int tune(int aid, int sid) {
             }
         }
         post_tune(ad);
+#ifndef DISABLE_PMT
+        if (rv >= 0)
+            ad->applied_tp_key = tp_key_of(ad);
+#endif
     } else
         LOG("not tuning for sid %d (do_tune=%d, master_sid=%d)", sid,
             ad->do_tune, ad->master_sid);
@@ -1341,6 +1381,7 @@ int mark_pid_add(int sid, int aid, int _pid) {
                 ad->pids[i].order = ad->next_pid_order();
             ad->pids[i].pmt = -1;
             ad->pids[i].filter = -1;
+            ad->pids[i].psi_cached = false;
             ad->pids[i].sock = -1;
             return 0;
         }
@@ -1397,8 +1438,11 @@ int compare_tunning_parameters(int aid, transponder *tp) {
          ad->tp.diseqc.value_or(0), ad->tp.pol.value_or(0),
          ad->tp.sr.value_or(0), ad->tp.mtype.value_or(QAM_AUTO), ad_sys);
     if ((abs(tp->freq.value_or(0) - ad->tp.freq.value_or(0)) > 1000) ||
-        tp->plp_isi != ad->tp.plp_isi || tp->ds != ad->tp.ds ||
-        tp->pls_code != ad->tp.pls_code || tp->pls_mode != ad->tp.pls_mode ||
+        tp->plp_isi != ad->tp.plp_isi ||
+        tp->ds.value_or(0) != ad->tp.ds.value_or(0) ||
+        tp->pls_code.value_or(0) != ad->tp.pls_code.value_or(0) ||
+        tp->pls_mode.value_or(PLS_MODE_ROOT) !=
+            ad->tp.pls_mode.value_or(PLS_MODE_ROOT) ||
         get_absolute_source_for_adapter(aid, tp->diseqc.value_or(0), tp_sys) !=
             ad->tp.diseqc ||
         (tp_sys != SYS_UNDEFINED && tp_sys != ad_sys) ||

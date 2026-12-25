@@ -399,27 +399,27 @@ bool pmt_is_ecm_pid(adapter *ad, int pid) {
 }
 
 // Losslessly packs ad->tp into 128 bits, under its lock; zero if unstamped.
-static STpKey tp_key_of(adapter *ad) {
+STpKey tp_key_of(adapter *ad) {
     std::lock_guard<SMutex> lock(ad->mutex);
     int freq = ad->tp.freq.value_or(0);
     int sr = ad->tp.sr.value_or(0);
     int sys = ad->tp.sys.value_or(SYS_UNDEFINED);
     int mtype = ad->tp.mtype.value_or(QAM_AUTO);
     int src = ad->tp.diseqc.value_or(0);
-    int plp = ad->tp.plp_isi.value_or(-1);
-    int ds = ad->tp.ds.value_or(-1);
-    int pls_code = ad->tp.pls_code.value_or(-1);
     // Presence matters: omitted pol selects a different switch bit.
-    int pol = ad->tp.pol.has_value() ? ad->tp.pol.value() + 1 : 0;
-    int pls_mode = ad->tp.pls_mode.has_value()
-                       ? static_cast<int>(ad->tp.pls_mode.value()) + 1
-                       : 0;
+    int pol_raw = ad->tp.pol.value_or(-1);
+    int plp_raw = ad->tp.plp_isi.value_or(0);
+    int ds = ad->tp.ds.has_value() ? (ad->tp.ds.value() & 0xFF) : 0;
+    int pls_code = ad->tp.pls_code.value_or(0);
+    int pls_mode = static_cast<int>(ad->tp.pls_mode.value_or(PLS_MODE_ROOT));
     if (freq <= 0 || freq >= (1 << 28) || sr < 0 || sr >= (1 << 28) ||
-        sys < 0 || sys >= 64 || mtype < 0 || mtype >= 64 || pol > 5 ||
-        src < 0 || src > 255 || plp < -1 || plp >= 65535 ||
-        ds < -1 || ds >= 255 || pls_code < -1 || pls_code >= 524287 ||
-        pls_mode > 3)
+        sys < 0 || sys >= 64 || mtype < 0 || mtype >= 64 || pol_raw < -1 ||
+        pol_raw > 4 || src < 0 || src > 255 || plp_raw < -1 ||
+        plp_raw >= 65534 || pls_code < 0 || pls_code >= 524288 ||
+        pls_mode < 0 || pls_mode > 2)
         return {};
+    int pol = ad->tp.pol.has_value() ? pol_raw + 1 : 0;
+    int plp = ad->tp.plp_isi.has_value() ? plp_raw + 2 : 0;
     STpKey key;
     key.hi = (static_cast<uint64_t>(freq) << 36) |
              (static_cast<uint64_t>(sr) << 8) |
@@ -427,9 +427,9 @@ static STpKey tp_key_of(adapter *ad) {
     key.lo = static_cast<uint64_t>(mtype);
     key.lo = (key.lo << 4) | static_cast<uint64_t>(pol);
     key.lo = (key.lo << 8) | static_cast<uint64_t>(src);
-    key.lo = (key.lo << 16) | static_cast<uint64_t>(plp + 1);
-    key.lo = (key.lo << 8) | static_cast<uint64_t>(ds + 1);
-    key.lo = (key.lo << 19) | static_cast<uint64_t>(pls_code + 1);
+    key.lo = (key.lo << 16) | static_cast<uint64_t>(plp);
+    key.lo = (key.lo << 8) | static_cast<uint64_t>(ds);
+    key.lo = (key.lo << 19) | static_cast<uint64_t>(pls_code);
     key.lo = (key.lo << 3) | static_cast<uint64_t>(pls_mode);
     return key;
 }
@@ -437,7 +437,11 @@ static STpKey tp_key_of(adapter *ad) {
 bool pmt_is_cached_psi_pid(adapter *ad, int pid) {
     if (!ad || pid < 32 || pid >= 0x1FFF || ad->pat_processed)
         return false;
-    STpKey cur = tp_key_of(ad);
+    STpKey cur;
+    {
+        std::lock_guard<SMutex> lock(ad->mutex);
+        cur = ad->applied_tp_key;
+    }
     if (cur == STpKey{})
         return false;
     for (SPMT *pmt : pmts) {
@@ -2357,12 +2361,18 @@ int process_pat(int filter, unsigned char *b, int len, void *opaque) {
 
     // A PMT missing from the PAT is never stopped by the election, so
     // retire its CA registration here (cached PMTs hold none).
+    STpKey cur_key;
+    {
+        std::lock_guard<SMutex> lock(ad->mutex);
+        cur_key = ad->applied_tp_key;
+    }
     for (SPMT *pmt : pmts)
         if (pmt->adapter == ad->id && seen_pmts[pmt->id] == 0) {
-            // The PAT is authoritative: a retired mapping loses its stamp.
+            // The PAT is authoritative on its transponder: lose the stamp.
             {
                 std::lock_guard<SMutex> lock(pmt->mutex);
-                pmt->tp_key = {};
+                if (pmt->tp_key == cur_key)
+                    pmt->tp_key = {};
             }
             if (pmt->state == PMT_CACHED)
                 continue;
@@ -2377,8 +2387,8 @@ int process_pat(int filter, unsigned char *b, int len, void *opaque) {
                 cache_pmt_for_adapter(ad, pmt);
         }
 
-    update_pids(ad->id);
     ad->pat_processed = 1;
+    update_pids(ad->id);
     return 0;
 }
 
@@ -2458,11 +2468,15 @@ descriptor_t create_descriptor(const uint8_t *data) {
     return desc;
 }
 
-void pmt_add_descriptors(SPMT *pmt, unsigned char *pi, int len) {
+bool pmt_add_descriptors(SPMT *pmt, unsigned char *pi, int len) {
     int pi_len;
 
     for (int i = 0; i < len; i += pi_len + 2) {
+        if (i + 2 > len)
+            return false;
         pi_len = pi[i + 1];
+        if (i + 2 + pi_len > len)
+            return false;
 
         // Store all descriptors (skipping already existing)
         descriptor_t d = create_descriptor(pi + i);
@@ -2483,14 +2497,19 @@ void pmt_add_descriptors(SPMT *pmt, unsigned char *pi, int len) {
             pmt_add_caid(pmt, caid, capid, pi + i + 6, pi_len - 4);
         }
     }
+    return true;
 }
 
-void pmt_add_stream_pid_descriptors(SPMT *pmt, SStreamPid &sp,
+bool pmt_add_stream_pid_descriptors(SPMT *pmt, SStreamPid &sp,
                                     unsigned char *es, int len) {
     int es_len;
 
     for (int i = 0; i < len; i += es_len + 2) {
+        if (i + 2 > len)
+            return false;
         es_len = es[i + 1];
+        if (i + 2 + es_len > len)
+            return false;
 
         descriptor_t d = create_descriptor(es + i);
 
@@ -2510,6 +2529,7 @@ void pmt_add_stream_pid_descriptors(SPMT *pmt, SStreamPid &sp,
             pmt_add_caid(pmt, caid, capid, es + i + 6, es_len - 4);
         }
     }
+    return true;
 }
 
 size_t pmt_add_stream_pid(SPMT *pmt, int pid, uint8_t type, bool is_audio,
@@ -2603,12 +2623,12 @@ int process_pmt(int filter, unsigned char *b, int len, void *opaque) {
     pmt->descriptors.clear();
     pmt->stream_pids.clear();
 
-    // Add PMT level desciptors from program info
-    if (pi_len > 0 && pi_len < pmt_len)
-        pmt_add_descriptors(pmt, pi, pi_len);
-
     es_len = 0;
     bool es_truncated = (9 + pi_len > pmt_len - 4);
+    // Add PMT level desciptors from program info
+    if (pi_len > 0 && pi_len < pmt_len &&
+        !pmt_add_descriptors(pmt, pi, pi_len))
+        es_truncated = true;
     for (i = 9 + pi_len; i < pmt_len - 4; i += (es_len) + 5) // reading streams
     {
         es_len = (pmt_b[i + 3] & 0xF) * 256 + pmt_b[i + 4];
@@ -2646,14 +2666,19 @@ int process_pmt(int filter, unsigned char *b, int len, void *opaque) {
             continue;
 
         // Add stream-level descriptors from elementary stream info
-        pmt_add_stream_pid_descriptors(pmt, pmt->stream_pids[stream_pid_id],
-                                       pmt_b + i + 5, es_len);
+        if (!pmt_add_stream_pid_descriptors(
+                pmt, pmt->stream_pids[stream_pid_id], pmt_b + i + 5, es_len))
+            es_truncated = true;
     }
     // Add the PCR pid if it's independent
     if (pcr_pid > 0 && pcr_pid < 8191)
         pmt_add_stream_pid(pmt, pcr_pid, 0, false, false);
 
-    STpKey tp_key = tp_key_of(ad);
+    STpKey tp_key;
+    {
+        std::lock_guard<SMutex> lock(ad->mutex);
+        tp_key = ad->applied_tp_key;
+    }
     {
         std::lock_guard<SMutex> lock(pmt->mutex);
         pmt->ecm_stale = false;

@@ -1423,6 +1423,7 @@ int test_dvb_is_psi_cached_pmt_retired() {
     ad.tp.freq = 11302000;
     ad.tp.sys = SYS_DVBS2;
     ad.tp.pol = 2;
+    ad.applied_tp_key = tp_key_of(&ad);
 
     ad.pat_filter = add_filter(ad.id, 0, (void *)process_pat, &ad,
                                FILTER_PERMANENT | FILTER_CRC);
@@ -1440,8 +1441,20 @@ int test_dvb_is_psi_cached_pmt_retired() {
     clear_pmt_for_adapter(ad.id);
     ASSERT_EQUAL(dvb_is_psi(&ad, 122), 1, "cached ECM pid is PSI pre-PAT");
 
-    // A newer PAT without this service retires the cached mapping.
+    // A PAT on another transponder must not retire this stamp.
+    ad.tp.freq = 11800000;
+    ad.applied_tp_key = tp_key_of(&ad);
     pat_len = build_test_pat(pat, 11, 2, 101, 108);
+    ASSERT_EQUAL(process_pat(ad.pat_filter, pat, pat_len, &ad), 0,
+                 "other-transponder PAT processed");
+    ad.tp.freq = 11302000;
+    ad.applied_tp_key = tp_key_of(&ad);
+    ad.pat_processed = 0; // next tune, before its PAT
+    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 1,
+                 "stamp from another transponder is preserved");
+
+    // A newer PAT without this service retires the cached mapping.
+    pat_len = build_test_pat(pat, 11, 3, 101, 108);
     ASSERT_EQUAL(process_pat(ad.pat_filter, pat, pat_len, &ad), 0,
                  "retiring PAT processed");
     ad.pat_processed = 0; // next tune, before its PAT
@@ -1449,6 +1462,79 @@ int test_dvb_is_psi_cached_pmt_retired() {
     ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0, "retired ECM pid is not PSI");
 
     del_filter(get_pid_filter(ad.id, 108));
+    del_filter(ad.pat_filter);
+    pmt_del(pmt->id);
+    a[0] = saved;
+    return 0;
+}
+
+static int reclass_set_calls = 0;
+static int reclass_del_calls = 0;
+
+static int reclass_set_pid(adapter *ad, int pid) {
+    reclass_set_calls++;
+    SPid *p = find_pid(ad->id, pid);
+    if (p)
+        p->sock = dvb_is_psi(ad, pid) ? 7 : -1;
+    return 100 + pid;
+}
+
+static int reclass_del_filters(adapter *, int, int) {
+    reclass_del_calls++;
+    return 0;
+}
+
+int test_update_pids_reclass_cached_psi() {
+    adapter *saved = a[0];
+    adapter ad{};
+    ad.id = 0;
+    ad.enabled = 1;
+    ad.type = ADAPTER_DVB;
+    ad.pids[0].pid = 107;
+    ad.pids[0].flags = PID_STATE_ACTIVE;
+    ad.pids[0].sid.insert(0);
+    a[0] = &ad;
+    ad.tp.freq = 11302000;
+    ad.tp.sys = SYS_DVBS2;
+    ad.tp.pol = 2;
+    ad.applied_tp_key = tp_key_of(&ad);
+    ad.set_pid = reclass_set_pid;
+    ad.del_filters = reclass_del_filters;
+
+    ad.pat_filter = add_filter(ad.id, 0, (void *)process_pat, &ad,
+                               FILTER_PERMANENT | FILTER_CRC);
+    uint8_t pat[32];
+    uint8_t sec[64];
+    int pat_len = build_test_pat(pat, 11, 1, 100, 107);
+    ASSERT_EQUAL(process_pat(ad.pat_filter, pat, pat_len, &ad), 0,
+                 "initial PAT processed");
+    int f1 = add_filter(ad.id, 107, (void *)process_pmt, nullptr, 0);
+    int sec_len = build_test_pmt(sec, 100, 1, 200, 0x0650, 122, 200);
+    ASSERT_EQUAL(process_pmt(f1, sec, sec_len, nullptr), 0, "PMT parsed");
+    SPMT *pmt = get_all_pmt_for_sid(ad.id, 100);
+    ASSERT(pmt != nullptr, "PMT for sid 100 exists");
+
+    // Pre-PAT, pid 122 is opened as PSI only via the cached PMT.
+    clear_pmt_for_adapter(ad.id);
+    ASSERT(mark_pid_add(0, ad.id, 122) == 0, "pid 122 added");
+    reclass_set_calls = 0;
+    reclass_del_calls = 0;
+    ASSERT_EQUAL(update_pids(ad.id), 0, "pre-PAT update_pids");
+    SPid *p = find_pid(ad.id, 122);
+    ASSERT(p && p->flags == PID_STATE_ACTIVE && p->psi_cached &&
+               p->sock == 7,
+           "pid 122 opened as cached PSI");
+
+    // The PAT retires the mapping: the pid is reopened on the PES path.
+    pmt->tp_key = {};
+    ad.pat_processed = 1;
+    ASSERT_EQUAL(update_pids(ad.id), 0, "post-PAT update_pids");
+    ASSERT(reclass_del_calls == 1 && reclass_set_calls == 2,
+           "pid 122 reopened exactly once after the PAT");
+    ASSERT(p && p->flags == PID_STATE_ACTIVE && !p->psi_cached &&
+               p->sock == -1,
+           "pid 122 reopened as PES after the PAT");
+
     del_filter(ad.pat_filter);
     pmt_del(pmt->id);
     a[0] = saved;
@@ -1471,6 +1557,8 @@ int test_dvb_is_psi_cached_pmt() {
     ad.tp.pol = 2;
     ad.tp.sr = 22000000;
     ad.tp.diseqc = 1;
+    ad.applied_tp_key = tp_key_of(&ad);
+    auto apply_tp = [&]() { ad.applied_tp_key = tp_key_of(&ad); };
 
     ad.pat_filter = add_filter(ad.id, 0, (void *)process_pat, &ad,
                                FILTER_PERMANENT | FILTER_CRC);
@@ -1488,9 +1576,11 @@ int test_dvb_is_psi_cached_pmt() {
 
     // A deduped re-parse under other tuning must not re-stamp the PMT.
     ad.tp.freq = 11800000;
+    apply_tp();
     ASSERT_EQUAL(process_pmt(f1, sec, sec_len, pmt), 0,
                  "same-version PMT deduped");
     ad.tp.freq = 11302000;
+    apply_tp();
 
     // Next same-transponder tune: PMTs are cached before update_pids.
     clear_pmt_for_adapter(ad.id);
@@ -1503,6 +1593,7 @@ int test_dvb_is_psi_cached_pmt() {
     adapter other{};
     other.id = 1;
     other.tp = ad.tp;
+    other.applied_tp_key = tp_key_of(&other);
     ASSERT_EQUAL(dvb_is_psi(&other, 107), 0,
                  "cached PMT pid on another adapter is not PSI");
     ASSERT_EQUAL(dvb_is_psi(&other, 122), 0,
@@ -1510,6 +1601,7 @@ int test_dvb_is_psi_cached_pmt() {
 
     // A retune to a different transponder must not trust the cache.
     ad.tp.freq.value() += 1;
+    apply_tp();
     ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0,
                  "cached ECM pid is not PSI with an offset freq");
     ASSERT_EQUAL(dvb_is_psi(&ad, 107), 0,
@@ -1517,38 +1609,50 @@ int test_dvb_is_psi_cached_pmt() {
     ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0,
                  "cached ECM pid is not PSI on a different transponder");
     ad.tp.freq = 11302000;
+    apply_tp();
 
     // Each remaining fingerprint field must discriminate on its own.
     ad.tp.pol = 1;
+    apply_tp();
     ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0, "pol mismatch is not PSI");
     ad.tp.pol = 2;
     ad.tp.sr = 27500000;
+    apply_tp();
     ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0, "sr mismatch is not PSI");
     ad.tp.sr = 22000000;
     ad.tp.sys = SYS_DVBS;
+    apply_tp();
     ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0, "sys mismatch is not PSI");
     ad.tp.sys = SYS_DVBS2;
     ad.tp.mtype = QAM_256;
+    apply_tp();
     ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0, "mtype mismatch is not PSI");
     ad.tp.mtype = QAM_64;
     ad.tp.diseqc = 2;
+    apply_tp();
     ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0, "diseqc mismatch is not PSI");
     ad.tp.diseqc = 1;
     ad.tp.plp_isi = 1;
+    apply_tp();
     ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0, "plp mismatch is not PSI");
     ad.tp.plp_isi = std::nullopt;
     ad.tp.pol = std::nullopt;
+    apply_tp();
     ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0, "omitted pol is not PSI");
     ad.tp.pol = 2;
     ad.tp.ds = 5;
+    apply_tp();
     ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0, "ds mismatch is not PSI");
     ad.tp.ds = std::nullopt;
     ad.tp.pls_code = 12345;
+    apply_tp();
     ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0, "pls code mismatch is not PSI");
     ad.tp.pls_code = std::nullopt;
     ad.tp.pls_mode = PLS_MODE_GOLD;
+    apply_tp();
     ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0, "pls mode mismatch is not PSI");
     ad.tp.pls_mode = std::nullopt;
+    apply_tp();
     ASSERT_EQUAL(dvb_is_psi(&ad, 122), 1, "restored tuning is PSI again");
 
     // After the PAT is processed, cached mappings are no longer trusted.
@@ -1649,6 +1753,8 @@ int main() {
               "test dvb_is_psi uses cached PMT and ECM pids before PAT");
     TEST_FUNC(test_dvb_is_psi_cached_pmt_retired(),
               "test dvb_is_psi ignores PMTs retired by a newer PAT");
+    TEST_FUNC(test_update_pids_reclass_cached_psi(),
+              "test update_pids reopens cached PSI pids as PES after PAT");
 #endif
     return 0;
 }

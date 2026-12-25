@@ -126,12 +126,6 @@ typedef struct struct_pmt_ca {
     std::vector<uint8_t> private_data;
 } SPMTCA;
 
-// Tuning arguments losslessly packed into 128 bits; zero is unstamped.
-typedef struct struct_tp_key {
-    uint64_t hi = 0, lo = 0;
-    bool operator==(const struct_tp_key &) const = default;
-} STpKey;
-
 typedef struct struct_pmt {
     std::atomic<bool> enabled{false};
     std::atomic<bool> allocated{false};
@@ -284,6 +278,7 @@ int set_filter_opaque(int id, void *opaque);
 int get_pid_filter(int aid, int pid);
 bool pmt_is_ecm_pid(adapter *ad, int pid);
 bool pmt_is_cached_psi_pid(adapter *ad, int pid);
+STpKey tp_key_of(adapter *ad);
 int assemble_packet(SFilter *f, uint8_t *b);
 void disable_cw(int pmt_id);
 void expire_cw_for_pmt(int pmt_id, int parity, int64_t min_expiry);

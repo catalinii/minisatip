@@ -33,6 +33,12 @@ struct SCatTable {
     std::vector<std::optional<std::vector<SCatEntry>>> parts;
 };
 
+// Tuning arguments losslessly packed into 128 bits; zero is unstamped.
+typedef struct struct_tp_key {
+    uint64_t hi = 0, lo = 0;
+    bool operator==(const struct_tp_key &) const = default;
+} STpKey;
+
 #define MAX_ADAPTERS 100
 #define MAX_SOURCES 64
 #define DVR_BUFFER 30 * 1024 * 188
@@ -90,6 +96,7 @@ typedef struct struct_pid {
 #endif
     std::unordered_set<int> sid;
     std::unordered_set<int> requested; // sids that listed the pid themselves
+    bool psi_cached = false; // PSI only via the cached PMT, rechecked on PAT
     bool has_stream(int id) { return sid.count(id) > 0; }
     // Subscription order: ++pid_order_seq when the first client sid is
     // added, 0 when no client sid is left. Smaller wins PMT contention.
@@ -146,6 +153,7 @@ struct struct_adapter {
     // physical adapter, physical frontend number
     fe_delivery_system_t sys[MAX_DELSYS];
     transponder tp;
+    STpKey applied_tp_key; // tp_key_of(tp) taken when the tune is applied
     SPid pids[MAX_PIDS];
     // Writers take ca_mask_mutex; readers re-read every pass.
     std::atomic<int> ca_mask = 0;
