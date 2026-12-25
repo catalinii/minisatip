@@ -32,6 +32,8 @@
 
 #include <sstream>
 #include <string>
+#include <string_view>
+#include <utility>
 
 #include <arpa/inet.h>
 #include <ctype.h>
@@ -1240,11 +1242,6 @@ int satipc_tcp_read(int socket, void *buf, int len, sockets *ss, int *rb) {
         memset(sip->tcp_data, 0, TCP_DATA_SIZE + 2);
     }
 
-    //	if (sip->tcp_len == sip->tcp_size && sip->tcp_pos == 0)
-    //	{
-    //		LOG("Probably the buffer needs to be increased, as it is
-    // full"); 		sip->tcp_len = 0;
-    //	}
     if (sip->tcp_len == sip->tcp_size && sip->tcp_pos) {
         int nl = sip->tcp_len - sip->tcp_pos;
         memmove(sip->tcp_data, sip->tcp_data + sip->tcp_pos,
@@ -1334,64 +1331,39 @@ int satipc_tcp_read(int socket, void *buf, int len, sockets *ss, int *rb) {
                 process_rtsp_tcp(ss, rtsp, rtsp_len, (void *)bpos, len - pos);
             *rb = pos;
         } else if (!strncmp((char *)rtsp, "RTSP", 4)) {
-            unsigned char *nlnl, *cl;
-            int bytes, icl = 0;
-            unsigned char tmp_char;
             if (skipped_bytes) {
                 LOG("%s: skipped %d bytes", __FUNCTION__, skipped_bytes);
                 skipped_bytes = 0;
             }
-            nlnl = (unsigned char *)strstr((char *)rtsp, "\r\n\r\n");
-            //			LOG("found RTSP nlnl %d, len %d", nlnl -
-            // rtsp,
-            // sip->tcp_len);
-            if (nlnl > sip->tcp_data + sip->tcp_len) {
-                LOGM("Unlikely, found newline after the end of string, "
-                     "tcp_pos "
-                     "%d",
-                     sip->tcp_pos);
-                nlnl = NULL;
-                sip->tcp_data[sip->tcp_size + 1] = 0;
+            const std::string_view data(
+                reinterpret_cast<const char *>(rtsp),
+                static_cast<size_t>(sip->tcp_len - sip->tcp_pos));
+            // The next read can compact this frame to the start of the buffer.
+            const int frame_size = rtsp_http_frame_size(data, sip->tcp_size);
+            if (frame_size == 0)
+                break;
+            if (frame_size < 0) {
+                LOG("Invalid RTSP reply framing on adapter %d", ad->id);
+                sip->tcp_pos = sip->tcp_len = 0;
+                sip->keep_adapter_open = sip->can_keep_adapter_open;
+                *rb = 0;
+                return 0;
             }
-            if (nlnl && (cl = (unsigned char *)strcasestr((char *)rtsp,
-                                                          "content-length:"))) {
-                cl += 15;
-                while (*cl == 0x20)
-                    cl++;
 
-                icl = parse_int((char *)cl);
-                nlnl += icl;
-            }
-            if (!nlnl) {
-                LOGM("End of rtsp rtsp message not found in this block, "
-                     "pos %d, "
-                     "tcp_pos %d, len %d, size %d",
-                     pos, sip->tcp_pos, len, sip->tcp_size);
-                break;
-            } else if (nlnl > sip->tcp_data + sip->tcp_len) {
-                LOGM("Found newline after the end of string, tcp_pos %d",
-                     sip->tcp_pos);
-                break;
-            }
             // Value-init: ~sockets frees buf/fifo/prio_data, so unset
             // members must start null, not as stack garbage (#1557).
             sockets tmp_sock{};
-            bytes = static_cast<int>(nlnl - rtsp);
-            sip->tcp_pos += bytes + 4;
             tmp_sock.buf = rtsp;
-            tmp_sock.rlen = bytes;
+            tmp_sock.rlen = frame_size;
             tmp_sock.sid = ss->sid;
             tmp_sock.sock = ad->dvr;
             tmp_sock.id = ss->id;
-            tmp_char = rtsp[bytes + 4];
-            rtsp[bytes + 4] = 0;
-            LOGM("sending %d bytes to satipc_reply, cl %d, pos %d, tcp_len "
-                 "%d, "
-                 "left "
-                 "%d",
-                 bytes + 4, icl, sip->tcp_pos - bytes - 4, sip->tcp_len, pos);
+            LOGM("sending %d bytes to satipc_reply, pos %d, tcp_len %d",
+                 frame_size, sip->tcp_pos, sip->tcp_len);
+            sip->tcp_pos += frame_size;
+            const auto saved = std::exchange(rtsp[frame_size], 0);
             satipc_reply(&tmp_sock);
-            rtsp[bytes + 4] = tmp_char;
+            rtsp[frame_size] = saved;
         } else {
             DEBUGM("ignoring byte %02X", rtsp[0]);
             skipped_bytes++;
@@ -2039,7 +2011,8 @@ std::string satipc_name(int aid, int) {
         return "";
 
     std::ostringstream ss;
-    ss << sip->sip << ":" << sip->sport << " @ " << str_transport_type[sip->transport_type];
+    ss << sip->sip << ":" << sip->sport << " @ "
+       << str_transport_type[sip->transport_type];
     return ss.str();
 }
 

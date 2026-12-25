@@ -827,40 +827,57 @@ void _strncpy(char *dst, const char *src, int n) {
         dst[n - 1] = 0;
 }
 
-/**
- * Checks if the given buffer contains a valid RTSP/HTTP header.
- *
- * @param buf The buffer containing the data to be checked.
- * @param len The length of the buffer.
- * @param start list of valid strings the header can start with
- * @param lstart the length of the "start" array
- * @return 1 if the buffer contains a valid RTSP header, 0 otherwise.
- */
-int is_rtsp_http_header(char *buf, int len, const char *start[], int lstart) {
-    int has_start = 0;
-    for (int i = 0; i < lstart; i++) {
-        if (!strncmp(buf, start[i], strlen(start[i])))
-            has_start = 1;
+int rtsp_http_frame_size(std::string_view data, int capacity) {
+    using namespace std::string_view_literals;
+    if (capacity < 0 || data.size() > static_cast<size_t>(capacity))
+        return -1;
+
+    constexpr auto delimiter = "\r\n\r\n"sv;
+    const auto end = data.find(delimiter);
+    if (end == std::string_view::npos)
+        return data.size() == static_cast<size_t>(capacity) ? -1 : 0;
+
+    const auto header_size = end + delimiter.size();
+    const auto header = data.substr(0, end);
+    if (header.contains('\0'))
+        return -1;
+
+    constexpr auto field = "Content-Length:"sv;
+    size_t body_size = 0;
+    bool have_length = false;
+    for (auto part :
+         header | std::views::split("\r\n"sv) | std::views::drop(1)) {
+        const std::string_view line(part);
+        if (!starts_with_case_insensitive(line, field))
+            continue;
+        const auto value = line.substr(field.size());
+        const auto first = value.find_first_not_of(" \t");
+        if (have_length || first == std::string_view::npos)
+            return -1;
+        have_length = true;
+        const auto last = value.data() + value.find_last_not_of(" \t") + 1;
+        const auto [ptr, ec] =
+            std::from_chars(value.data() + first, last, body_size);
+        if (ec != std::errc{} || ptr != last)
+            return -1;
     }
 
-    if (!has_start)
+    if (body_size > static_cast<size_t>(capacity) - header_size)
+        return -1;
+    if (body_size > data.size() - header_size)
         return 0;
+    return static_cast<int>(header_size + body_size);
+}
 
-    char *nlnl = strstr(buf, "\r\n\r\n");
-    if (!nlnl)
+int is_rtsp_http_header(char *buf, int len, const char *start[], int lstart) {
+    if (len <= 0)
         return 0;
-    char *cl = strcasestr(buf, "Content-Length:");
-    if (!cl)
-        return 1;
-
-    // When RTP/TCP is used on SAT>IP adapters, responses are 4 bytes larger
-    // than expected, so we just check that the specified content length fits
-    // within the buffer, not that the length matches exactly.
-    int icl = parse_int(cl + 15);
-    if (nlnl + icl > buf + len)
-        return 0;
-
-    return 1;
+    const std::string_view data(buf, static_cast<size_t>(len));
+    for (int i = 0; i < lstart; i++) {
+        if (data.starts_with(start[i]))
+            return rtsp_http_frame_size(data, len) > 0;
+    }
+    return 0;
 }
 
 int is_rtsp_response(char *buf, int len) {

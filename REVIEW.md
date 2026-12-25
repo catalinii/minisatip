@@ -56,6 +56,8 @@ Review the changes on the current branch against `master`
 
 ## Patterns to watch for (from past review rounds)
 
+- Validate wire lengths before pointer arithmetic. Count the full header
+  against capacity and distinguish missing bytes from a frame that cannot fit.
 - Cached hardware state dies with its fd: closing or reopening a device
   invalidates state cached from it (LNB voltage/tone, DiSEqC position).
   Audit every cache (e.g. `old_pol`/`old_hiband`/`old_diseqc`) on each
