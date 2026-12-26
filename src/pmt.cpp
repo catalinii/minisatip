@@ -400,15 +400,15 @@ bool pmt_is_ecm_pid(adapter *ad, int pid) {
     return false;
 }
 
-// Identity of one adapter's tuning arguments for the PMT cache.
-struct STpIdKey {
+// Tuning arguments keying the last TSID the PAT advertised for them.
+struct STpTsisKey {
     int aid = -1, freq = 0, sys = 0, mtype = 0, pol = 0, sr = 0;
     int diseqc = 0, plp = -1, ds = -1, code = -1, mode = -1;
-    bool operator==(const STpIdKey &) const = default;
+    bool operator==(const STpTsisKey &) const = default;
 };
 
-struct STpIdHash {
-    size_t operator()(const STpIdKey &k) const {
+struct STpTsisHash {
+    size_t operator()(const STpTsisKey &k) const {
         size_t h = 0;
         auto mix = [&h](int v) {
             h ^= std::hash<int>{}(v) + 0x9E3779B9 + (h << 6) + (h >> 2);
@@ -428,37 +428,49 @@ struct STpIdHash {
     }
 };
 
-static std::unordered_map<STpIdKey, int, STpIdHash> tp_ids;
-static SMutex tp_id_mutex;
-static int next_tp_id = 1;
+static std::unordered_map<STpTsisKey, int, STpTsisHash> tp_tsids;
+static SMutex tp_tsid_mutex;
 
-int tp_id_for(adapter *ad) {
+static STpTsisKey tp_key_for(adapter *ad) {
+    STpTsisKey key;
+    std::lock_guard<SMutex> lock(ad->mutex);
+    if (ad->tp.freq.value_or(0) <= 0)
+        return key;
+    key.aid = ad->id;
+    key.freq = ad->tp.freq.value_or(0);
+    key.sys = ad->tp.sys.value_or(SYS_UNDEFINED);
+    key.mtype = ad->tp.mtype.value_or(QAM_AUTO);
+    key.pol = ad->tp.pol.has_value() ? ad->tp.pol.value() + 1 : 0;
+    key.sr = ad->tp.sr.value_or(0);
+    key.diseqc = ad->tp.diseqc.value_or(0);
+    key.plp = ad->tp.plp_isi.value_or(-1);
+    key.ds = ad->tp.ds.value_or(-1);
+    key.code = ad->tp.pls_code.value_or(-1);
+    key.mode = ad->tp.pls_mode.has_value()
+                   ? static_cast<int>(ad->tp.pls_mode.value())
+                   : -1;
+    return key;
+}
+
+void tp_learn_tsis(adapter *ad, int tsid) {
+    if (!ad || tsid <= 0)
+        return;
+    STpTsisKey key = tp_key_for(ad);
+    if (key.freq <= 0)
+        return;
+    std::lock_guard<SMutex> lock(tp_tsid_mutex);
+    tp_tsids[key] = tsid;
+}
+
+int tp_current_tsis(adapter *ad) {
     if (!ad)
         return 0;
-    STpIdKey key;
-    {
-        std::lock_guard<SMutex> lock(ad->mutex);
-        if (ad->tp.freq.value_or(0) <= 0)
-            return 0;
-        key.aid = ad->id;
-        key.freq = ad->tp.freq.value_or(0);
-        key.sys = ad->tp.sys.value_or(SYS_UNDEFINED);
-        key.mtype = ad->tp.mtype.value_or(QAM_AUTO);
-        key.pol = ad->tp.pol.has_value() ? ad->tp.pol.value() + 1 : 0;
-        key.sr = ad->tp.sr.value_or(0);
-        key.diseqc = ad->tp.diseqc.value_or(0);
-        key.plp = ad->tp.plp_isi.value_or(-1);
-        key.ds = ad->tp.ds.value_or(-1);
-        key.code = ad->tp.pls_code.value_or(-1);
-        key.mode = ad->tp.pls_mode.has_value()
-                       ? static_cast<int>(ad->tp.pls_mode.value())
-                       : -1;
-    }
-    std::lock_guard<SMutex> lock(tp_id_mutex);
-    auto it = tp_ids.find(key);
-    if (it != tp_ids.end())
-        return it->second;
-    return tp_ids[key] = next_tp_id++;
+    STpTsisKey key = tp_key_for(ad);
+    if (key.freq <= 0)
+        return 0;
+    std::lock_guard<SMutex> lock(tp_tsid_mutex);
+    auto it = tp_tsids.find(key);
+    return it != tp_tsids.end() ? it->second : 0;
 }
 
 int get_active_filters_for_pid(int master_filter, int aid, int pid, int flags) {
@@ -1847,7 +1859,7 @@ int pmt_add(int aid, int sid, int pmt_pid) {
     pmt->version = -1;
     pmt->state = PMT_STOPPED;
     pmt->ecm_stale = false;
-    pmt->tp_id = 0;
+    pmt->transponder_id = 0;
     // PMT slots are reused: drop the previous key.
     pmt->cw.store(nullptr);
     pmt->opaque = NULL;
@@ -2301,6 +2313,8 @@ int process_pat(int filter, unsigned char *b, int len, void *opaque) {
 
     ad->pat_ver = ver;
     ad->transponder_id = tid;
+    // Remember which TSID this tuning delivers for later pre-PAT use.
+    tp_learn_tsis(ad, tid);
 
     memset(new_filter, 0, sizeof(new_filter));
     memset(new_mask, 0, sizeof(new_mask));
@@ -2651,11 +2665,11 @@ int process_pmt(int filter, unsigned char *b, int len, void *opaque) {
     if (pcr_pid > 0 && pcr_pid < 8191)
         pmt_add_stream_pid(pmt, pcr_pid, 0, false, false);
 
-    int tp_id = tp_id_for(ad);
+    int tsid = ad->transponder_id;
     {
         std::lock_guard<SMutex> lock(pmt->mutex);
         pmt->ecm_stale = false;
-        pmt->tp_id = tp_id;
+        pmt->transponder_id = tsid;
     }
 
     if (was_running) {

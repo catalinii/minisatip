@@ -1410,7 +1410,7 @@ int test_dvb_is_psi_retune_stale_ecm() {
     return 0;
 }
 
-int test_dvb_is_psi_cached_tp_id() {
+int test_dvb_is_psi_cached_tsid() {
     adapter *saved = a[0];
     adapter ad{};
     ad.id = 0;
@@ -1437,7 +1437,8 @@ int test_dvb_is_psi_cached_tp_id() {
     int sec_len = build_test_pmt(sec, 100, 1, 200, 0x0650, 122, 200);
     ASSERT_EQUAL(process_pmt(f1, sec, sec_len, nullptr), 0, "PMT parsed");
     SPMT *pmt = get_all_pmt_for_sid(ad.id, 100);
-    ASSERT(pmt != nullptr && pmt->tp_id != 0, "PMT stamped with tp id");
+    ASSERT(pmt != nullptr && pmt->transponder_id == 11,
+           "PMT stamped with PAT TSID");
 
     // Active, not cached: the same tuning already classifies as PSI.
     ASSERT_EQUAL(dvb_is_psi(&ad, 107), 1, "active PMT pid is PSI");
@@ -1450,14 +1451,14 @@ int test_dvb_is_psi_cached_tp_id() {
     ASSERT_EQUAL(dvb_is_psi(&ad, 122), 1, "cached ECM pid is PSI pre-PAT");
     ASSERT_EQUAL(dvb_is_psi(&ad, 200), 0, "cached stream pid is not PSI");
 
-    // Same tuning on another adapter maps to another id: no match.
+    // Same tuning on another adapter learned no TSID: no match.
     adapter other{};
     other.id = 1;
     other.tp = ad.tp;
     ASSERT_EQUAL(dvb_is_psi(&other, 122), 0,
                  "other adapter ECM pid is not PSI");
 
-    // A different tuning maps to another id: no match.
+    // A different tuning learned no TSID: no match.
     ad.tp.freq = 11800000;
     ASSERT_EQUAL(dvb_is_psi(&ad, 107), 0, "retuned PMT pid is not PSI");
     ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0, "retuned ECM pid is not PSI");
@@ -1527,7 +1528,7 @@ int main() {
               "test dvb_is_psi routes active PMT ECM pids to PSI filter");
     TEST_FUNC(test_dvb_is_psi_retune_stale_ecm(),
               "test dvb_is_psi ignores stale ECM pids after retune");
-    TEST_FUNC(test_dvb_is_psi_cached_tp_id(),
+    TEST_FUNC(test_dvb_is_psi_cached_tsid(),
               "test dvb_is_psi uses cached PMT and ECM pids before PAT");
 #endif
     return 0;
