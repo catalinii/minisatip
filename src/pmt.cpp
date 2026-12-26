@@ -403,12 +403,11 @@ bool pmt_is_ecm_pid(adapter *ad, int pid) {
 // Last TSID the PAT advertised for one adapter's tuning; entries
 // are matched with the compare_transponders() retune logic.
 struct STpTsis {
-    int aid = -1;
     transponder tp;
     int tsid = 0;
 };
 
-static std::vector<STpTsis> tp_tsids;
+static std::unordered_map<int, std::vector<STpTsis>> tp_tsids;
 static SMutex tp_tsid_mutex;
 
 static bool tp_snapshot(adapter *ad, transponder &snap) {
@@ -427,13 +426,14 @@ void tp_learn_tsis(adapter *ad, int tsid) {
     if (!tp_snapshot(ad, snap))
         return;
     std::lock_guard<SMutex> lock(tp_tsid_mutex);
-    for (auto &e : tp_tsids)
-        if (e.aid == ad->id && !compare_transponders(&e.tp, &snap)) {
+    auto &entries = tp_tsids[ad->id];
+    for (auto &e : entries)
+        if (!compare_transponders(&e.tp, &snap)) {
             e.tp = snap;
             e.tsid = tsid;
             return;
         }
-    tp_tsids.push_back({ad->id, snap, tsid});
+    entries.push_back({snap, tsid});
 }
 
 std::optional<int> tp_current_tsis(adapter *ad) {
@@ -443,8 +443,11 @@ std::optional<int> tp_current_tsis(adapter *ad) {
     if (!tp_snapshot(ad, snap))
         return std::nullopt;
     std::lock_guard<SMutex> lock(tp_tsid_mutex);
-    for (auto &e : tp_tsids)
-        if (e.aid == ad->id && !compare_transponders(&e.tp, &snap))
+    auto it = tp_tsids.find(ad->id);
+    if (it == tp_tsids.end())
+        return std::nullopt;
+    for (auto &e : it->second)
+        if (!compare_transponders(&e.tp, &snap))
             return e.tsid;
     return std::nullopt;
 }
