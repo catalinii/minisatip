@@ -1397,12 +1397,6 @@ static int transponder_fields_differ(transponder *tp, transponder *old,
     return 0;
 }
 
-int compare_transponders(transponder *tp, transponder *old) {
-    if (!tp || !old)
-        return 1;
-    return transponder_fields_differ(tp, old, tp->diseqc);
-}
-
 int compare_tunning_parameters(int aid, transponder *tp) {
     adapter *ad = get_adapter(aid);
     if (!ad)
