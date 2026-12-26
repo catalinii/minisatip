@@ -2217,16 +2217,20 @@ void detect_tuners_satip(char *host, int port, int *tuners) {
         }
 }
 
-void disable_satip_server(char *host, int port) {
+// Returns true if one of the server's adapters had ~ (emulate pids=all)
+bool disable_satip_server(char *host, int port) {
     size_t i;
+    bool emulate_pids_all = false;
     for (i = 0; i < MAX_ADAPTERS; i++)
         if (satip[i] && a[i] && a[i]->type == ADAPTER_SATIP) {
             if (!strcmp(satip[i]->sip, host) && (satip[i]->sport == port)) {
+                emulate_pids_all |= a[i]->emulate_pids_all;
                 a[i]->type = 0;
                 if (a[i]->enabled)
                     request_adapter_close(a[i]);
             }
         }
+    return emulate_pids_all;
 }
 
 Ssatip_xml_data sxd[MAX_SATIP_XML];
@@ -2303,7 +2307,8 @@ int satip_getxml_data(void *data, int len, void *opaque, Shttp_client *h) {
             int fe = 0;
             LOG("updating tuners for %s, host: %s, satip port %d", s->url,
                 s->host, s->port);
-            disable_satip_server(s->host, s->port);
+            // A ~ from -s stays when the XML adds the server again
+            bool emulate = disable_satip_server(s->host, s->port);
             for (i = 0; i < i_order; i++) {
                 uint8_t ds = order[i];
                 for (j = 0; j < s->tuners[ds]; j++)
@@ -2311,7 +2316,7 @@ int satip_getxml_data(void *data, int len, void *opaque, Shttp_client *h) {
                                      opts.satip_rtsp_over_tcp
                                          ? SIP_TRANSPORT_TCP
                                          : SIP_TRANSPORT_UDP,
-                                     0);
+                                     emulate);
             }
             getAdaptersCount();
         } else

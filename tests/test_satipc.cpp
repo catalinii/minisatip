@@ -42,6 +42,7 @@ extern int satipc_set_pid(adapter *ad, int pid);
 extern int satipc_del_filters(adapter *ad, int fd, int pid);
 extern void set_adapter_signal(adapter *ad, char *b);
 extern void tune_url(adapter *ad, char *url, int url_len);
+extern bool disable_satip_server(char *host, int port);
 
 int test_get_s2_url_multistream_isi() {
     adapter ad = {};
@@ -204,15 +205,24 @@ static int fetch_description(Ssatip_xml_data &desc, std::string response,
     return 0;
 }
 
-static int configured_tuners() {
+static int configured_tuners(bool emulating = false) {
     int count = 0;
     for (int i = 0; i < MAX_ADAPTERS; ++i) {
         auto *ad = get_adapter_slot(i);
         if (ad && ad->type == ADAPTER_SATIP && satip[i] &&
-            !strcmp(satip[i]->sip, "1.2.3.4"))
+            !strcmp(satip[i]->sip, "1.2.3.4") &&
+            (!emulating || ad->emulate_pids_all))
             ++count;
     }
     return count;
+}
+
+static void add_servers(const char *servers) {
+    std::string list = servers;
+    char *saved = opts.satip_servers;
+    opts.satip_servers = list.data();
+    find_satip_adapter();
+    opts.satip_servers = saved;
 }
 
 int test_satip_getxml_data_parsing() {
@@ -254,6 +264,23 @@ int test_satip_getxml_data_parsing() {
               "complete close-delimited response");
     ASSERT_EQUAL(configured_tuners(), 1,
                  "a successful retry updates the tuners");
+    ASSERT_EQUAL(configured_tuners(true), 0, "a server without ~ emulates");
+    return 0;
+}
+
+// A ~ from -s stays when the XML of the server adds its tuners again
+int test_satip_getxml_keeps_emulation() {
+    char host[] = "1.2.3.4";
+    disable_satip_server(host, 554);
+    add_servers("~1.2.3.4");
+    ASSERT_EQUAL(configured_tuners(true), 1, "~ did not set the emulation");
+    const std::string xml =
+        "<root><satip:X_SATIPCAP>DVBS2-3</satip:X_SATIPCAP></root>";
+    Ssatip_xml_data s{};
+    TEST_FUNC(fetch_description(s, "HTTP/1.0 200 OK\r\n\r\n" + xml, true),
+              "three tuners");
+    ASSERT_EQUAL(configured_tuners(), 3, "the XML did not add the tuners");
+    ASSERT_EQUAL(configured_tuners(true), 3, "the XML dropped the ~");
     return 0;
 }
 
@@ -587,6 +614,8 @@ int main() {
               "test get_s2_url omits multistream params when unset");
     TEST_FUNC(test_satip_getxml_data_parsing(),
               "test satip_getxml_data parses satipcap delivery systems");
+    TEST_FUNC(test_satip_getxml_keeps_emulation(),
+              "test the XML keeps the ~ of a server");
     TEST_FUNC(test_set_adapter_signal_short_tuner(),
               "testing a short tuner= string from the server");
     TEST_FUNC(test_tune_url_unknown_system(),
