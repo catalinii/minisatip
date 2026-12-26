@@ -2217,6 +2217,18 @@ void detect_tuners_satip(char *host, int port, int *tuners) {
         }
 }
 
+// True if one of the server's adapters has ~ (emulates pids=all)
+static bool satip_server_emulates(std::string_view host, int port) {
+    for (int i = 0; i < MAX_ADAPTERS; i++) {
+        const adapter *ad = get_adapter_slot(i);
+        const satipc *sip = satip[i];
+        if (ad && sip && ad->type == ADAPTER_SATIP && host == sip->sip &&
+            sip->sport == port && ad->emulate_pids_all)
+            return true;
+    }
+    return false;
+}
+
 void disable_satip_server(char *host, int port) {
     size_t i;
     for (i = 0; i < MAX_ADAPTERS; i++)
@@ -2303,6 +2315,8 @@ int satip_getxml_data(void *data, int len, void *opaque, Shttp_client *h) {
             int fe = 0;
             LOG("updating tuners for %s, host: %s, satip port %d", s->url,
                 s->host, s->port);
+            // A ~ from -s stays when the XML adds the server again
+            bool emulate = satip_server_emulates(s->host, s->port);
             disable_satip_server(s->host, s->port);
             for (i = 0; i < i_order; i++) {
                 uint8_t ds = order[i];
@@ -2311,7 +2325,7 @@ int satip_getxml_data(void *data, int len, void *opaque, Shttp_client *h) {
                                      opts.satip_rtsp_over_tcp
                                          ? SIP_TRANSPORT_TCP
                                          : SIP_TRANSPORT_UDP,
-                                     0);
+                                     emulate);
             }
             getAdaptersCount();
         } else
