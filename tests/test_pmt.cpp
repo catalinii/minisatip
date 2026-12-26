@@ -335,7 +335,7 @@ int test_emulate_add_all_pids() {
     pmts.slot(0) = pmt;
     pmt->enabled = 1;
     pmt->adapter = 0;
-    opts.emulate_pids_all = 1;
+    ad.emulate_pids_all = 1;
     SStreamPid sp{.type = 1,
                   .pid = 100,
                   .is_audio = false,
@@ -369,7 +369,6 @@ int test_emulate_add_all_pids() {
 
     ASSERT(p->has_stream(2) && p->has_stream(0) && p->has_stream(1),
            "Expected 3 sids to be set fo pid 101");
-    opts.emulate_pids_all = 0;
     delete pmts[0];
     pmts.slot(0) = nullptr;
     return 0;
@@ -641,10 +640,10 @@ int test_cat_filter_on_demand() {
     cat_filter_users(ad.id, -1);
     update_cat_filter(&ad);
     ASSERT_EQUAL(ad.cat_filter, -1, "the CAT filter outlived its users");
-    opts.emulate_pids_all = 1;
+    ad.emulate_pids_all = 1;
     update_cat_filter(&ad);
     ASSERT(ad.cat_filter >= 0, "emulation needs the CAT filter");
-    opts.emulate_pids_all = 0;
+    ad.emulate_pids_all = 0;
     update_cat_filter(&ad);
     ASSERT_EQUAL(ad.cat_filter, -1, "the CAT filter outlived emulation");
 
@@ -689,7 +688,7 @@ int test_emulate_add_emm_pids() {
     ad.enabled = 1;
     ad.pat_filter = ad.sdt_filter = ad.cat_filter = -1;
     a[0] = &ad;
-    opts.emulate_pids_all = 1;
+    ad.emulate_pids_all = 1;
     mark_pid_add(0, ad.id, 8192);
     mark_pid_add(1, ad.id, 8192);
     // A running PMT whose ECM pid 1543 the CAT also lists as an EMM pid
@@ -746,7 +745,7 @@ int test_emulate_add_emm_pids() {
            "the DDCI pid 48 hid EMM pid 49 from a stream");
 
     // Without emulation the CAT adds nothing
-    opts.emulate_pids_all = 0;
+    ad.emulate_pids_all = 0;
     int pids5[] = {1700};
     len = build_cat(cat, 8, caids2, pids5, 1);
     process_cat(0, cat, len, &ad);
@@ -764,7 +763,7 @@ int test_emm_pids_new_tsid() {
     ad.enabled = 1;
     ad.pat_filter = ad.sdt_filter = ad.cat_filter = -1;
     a[0] = &ad;
-    opts.emulate_pids_all = 1;
+    ad.emulate_pids_all = 1;
     mark_pid_add(0, ad.id, 8192);
     uint8_t pat[32], cat[32];
     int caids[] = {0x0664}, old_pid[] = {1541}, new_pid[] = {1600};
@@ -783,7 +782,6 @@ int test_emm_pids_new_tsid() {
     ASSERT(has_sid(&ad, 1600, 0), "the EMM pid of TSID 101 is missing");
     ASSERT(!find_pid(ad.id, 1541), "the EMM pid of TSID 100 stayed");
 
-    opts.emulate_pids_all = 0;
     a[0] = nullptr;
     return 0;
 }
@@ -794,7 +792,7 @@ int test_emm_pid_full_table() {
     ad.enabled = 1;
     ad.pat_filter = ad.sdt_filter = ad.cat_filter = -1;
     a[0] = &ad;
-    opts.emulate_pids_all = 1;
+    ad.emulate_pids_all = 1;
     mark_pid_add(0, ad.id, 8192);
     uint8_t cat[32];
     int caids[] = {0x0664}, old_pid[] = {1541}, new_pid[] = {1600};
@@ -809,7 +807,6 @@ int test_emm_pid_full_table() {
     ASSERT(has_sid(&ad, 1600, 0), "the new EMM pid found no slot");
     ASSERT(!find_pid(ad.id, 1541), "the old EMM pid stayed");
 
-    opts.emulate_pids_all = 0;
     a[0] = nullptr;
     return 0;
 }
@@ -820,7 +817,7 @@ int test_emm_pid_explicit_request() {
     ad.enabled = 1;
     ad.pat_filter = ad.sdt_filter = ad.cat_filter = -1;
     a[0] = &ad;
-    opts.emulate_pids_all = 1;
+    ad.emulate_pids_all = 1;
     uint8_t cat[32];
     int caids[] = {0x0664}, old_pid[] = {1541}, new_pid[] = {1600};
     transponder tp;
@@ -843,7 +840,6 @@ int test_emm_pid_explicit_request() {
     process_cat(0, cat, build_cat(cat, 4, caids, new_pid, 1), &ad);
     ASSERT(!has_sid(&ad, 1541, 0), "delpids left the pid requested");
 
-    opts.emulate_pids_all = 0;
     a[0] = nullptr;
     return 0;
 }
@@ -855,7 +851,7 @@ int test_emm_update_during_other_pass() {
     ad.enabled = 1;
     ad.pat_filter = ad.sdt_filter = ad.cat_filter = -1;
     a[0] = &ad;
-    opts.emulate_pids_all = 1;
+    ad.emulate_pids_all = 1;
     mark_pid_add(0, ad.id, 8192);
     uint8_t cat[32];
     int caids[] = {0x0664}, old_pid[] = {1541}, new_pid[] = {1600};
@@ -870,7 +866,6 @@ int test_emm_update_during_other_pass() {
     ASSERT(has_sid(&ad, 1600, 0), "the EMM update was lost");
     ASSERT(!ad.update_pending, "the deferred update is still pending");
 
-    opts.emulate_pids_all = 0;
     a[0] = nullptr;
     return 0;
 }
@@ -897,7 +892,7 @@ int test_cat_sections_in_packets() {
     ad.enabled = 1;
     ad.pat_filter = ad.sdt_filter = ad.cat_filter = -1;
     a[0] = &ad;
-    opts.emulate_pids_all = 1;
+    ad.emulate_pids_all = 1;
     mark_pid_add(0, ad.id, 8192);
     mark_pid_add(0, ad.id, 1);
     update_cat_filter(&ad);
@@ -944,7 +939,6 @@ int test_cat_sections_in_packets() {
     ASSERT(!find_pid(ad.id, 1600), "version 2 stayed");
 
     del_filter(ad.cat_filter);
-    opts.emulate_pids_all = 0;
     a[0] = nullptr;
     return 0;
 }
@@ -1569,7 +1563,6 @@ int test_19e_11493h_zap_flows() {
     a[0] = &ad;
     ad.enabled = 1;
     ad.id = 0;
-    opts.emulate_pids_all = 0;
 
     int aid = pmt_add(0, 10303, 5120);
     int bid = pmt_add(0, 10304, 5130);
@@ -1659,7 +1652,6 @@ int test_19e_11582h_group_and_disjoint() {
     a[0] = &ad;
     ad.enabled = 1;
     ad.id = 0;
-    opts.emulate_pids_all = 0;
 
     int cid = pmt_add(0, 10325, 5200);
     int did = pmt_add(0, 10326, 5210);
@@ -1762,7 +1754,6 @@ int test_19e_11914h_ca_send_close() {
     a[0] = &ad;
     ad.enabled = 1;
     ad.id = 0;
-    opts.emulate_pids_all = 0;
 
     SCA_op counting_op = fake_ca_op;
     counting_op.ca_add_pmt = counting_ca_add_pmt;
@@ -2028,7 +2019,6 @@ int test_pid_order_reset_on_remove() {
     a[0] = &ad;
     ad.enabled = 1;
     ad.id = 0;
-    opts.emulate_pids_all = 0;
 
     ASSERT(mark_pid_add(0, 0, 100) == 0, "pid 100 should be added");
     ASSERT(mark_pid_add(0, 0, 101) == 0, "pid 101 should be added");
@@ -2209,7 +2199,6 @@ int test_30w_shared_pmt_pid() {
     a[0] = &ad;
     ad.enabled = 1;
     ad.id = 0;
-    opts.emulate_pids_all = 0;
     ad.pids[0].pid = 817;
     ad.pids[0].flags = PID_STATE_ACTIVE;
     ad.pids[0].pmt = -1;
@@ -2341,7 +2330,6 @@ static int check_ecm_selects_service(int first_sid, int second_sid,
     a[0] = &ad;
     ad.enabled = 1;
     ad.id = 0;
-    opts.emulate_pids_all = 0;
 
     ASSERT(mark_pid_add(0, 0, 817) == 0, "pid 817 should be added");
     ASSERT(mark_pid_add(0, 0, 7472) == 0, "pid 7472 should be added");
@@ -2423,7 +2411,6 @@ int test_30w_ecm_pid_dynamic_handover() {
     a[0] = &ad;
     ad.enabled = 1;
     ad.id = 0;
-    opts.emulate_pids_all = 0;
 
     ASSERT(mark_pid_add(0, 0, 817) == 0, "pid 817 should be added");
     ASSERT(mark_pid_add(0, 0, 7472) == 0, "pid 7472 should be added");
@@ -2478,7 +2465,6 @@ int test_new_ecm_ignored_until_active() {
     a[0] = &ad;
     ad.enabled = 1;
     ad.id = 0;
-    opts.emulate_pids_all = 0;
 
     ASSERT(mark_pid_add(0, 0, 817) == 0, "pid 817 should be added");
     ASSERT(mark_pid_add(0, 0, 7472) == 0, "pid 7472 should be added");
@@ -2521,7 +2507,6 @@ int test_order_beats_requested_ecm() {
     a[0] = &ad;
     ad.enabled = 1;
     ad.id = 0;
-    opts.emulate_pids_all = 0;
 
     int aid = pmt_add(0, 14101, 48);
     int bid = pmt_add(0, 14104, 52);
@@ -2564,7 +2549,6 @@ int test_completeness_beats_requested_ecm() {
     a[0] = &ad;
     ad.enabled = 1;
     ad.id = 0;
-    opts.emulate_pids_all = 0;
 
     int aid = pmt_add(0, 100, 60);
     int bid = pmt_add(0, 200, 60);
@@ -2711,7 +2695,6 @@ static int check_replay_issue_log(const int *order, const int *ecms, int necms,
     a[0] = &ad;
     ad.enabled = 1;
     ad.id = 0;
-    opts.emulate_pids_all = 0;
 
     ASSERT(mark_pid_add(0, 0, 817) == 0, "pid 817 should be added");
     ASSERT(mark_pid_add(0, 0, 7472) == 0, "pid 7472 should be added");
@@ -2798,7 +2781,6 @@ int test_1129_bein_shared_es() {
     a[0] = &ad;
     ad.enabled = 1;
     ad.id = 0;
-    opts.emulate_pids_all = 0;
 
     int ica = add_ca(&fake_ca_op);
     ASSERT(ica >= 0, "could not register the fake CA");
@@ -2857,7 +2839,6 @@ int test_1129_stingray_shared_vpid() {
     a[0] = &ad;
     ad.enabled = 1;
     ad.id = 0;
-    opts.emulate_pids_all = 0;
 
     int eighties = pmt_add(0, 200, 1922);
     int nature = pmt_add(0, 100, 1908);
@@ -2911,7 +2892,6 @@ int test_held_pids_without_client_stop_pmt() {
     a[0] = &ad;
     ad.enabled = 1;
     ad.id = 0;
-    opts.emulate_pids_all = 0;
 
     int ica = add_ca(&fake_ca_op);
     ASSERT(ica >= 0, "could not register the fake CA");
@@ -3044,7 +3024,7 @@ int test_pids_all_expands_pmt_pids() {
     a[0] = &ad;
     ad.enabled = 1;
     ad.id = 0;
-    opts.emulate_pids_all = 1;
+    ad.emulate_pids_all = 1;
 
     int id = pmt_add(0, 100, 1000);
     ASSERT(id >= 0, "could not create the PMT");
@@ -3063,7 +3043,6 @@ int test_pids_all_expands_pmt_pids() {
     SPMT *pmt_t105 = pmt_slot(id);
     ASSERT_EQUAL(pmt_t105->state, PMT_RUNNING, "PMT should run for pids=all");
 
-    opts.emulate_pids_all = 0;
     pmts.destroy_all();
     a[0] = nullptr;
     return 0;
@@ -3189,7 +3168,6 @@ int test_running_pmt_pid_deleted_on_unsubscribe() {
     a[0] = &ad;
     ad.enabled = 1;
     ad.id = 0;
-    opts.emulate_pids_all = 0;
 
     int id = pmt_add(0, 100, 48);
     ASSERT(id >= 0, "could not create the PMT");
@@ -3243,7 +3221,6 @@ int test_pmt_pid_remove_readd_no_churn() {
     a[0] = &ad;
     ad.enabled = 1;
     ad.id = 0;
-    opts.emulate_pids_all = 0;
 
     SCA_op counting_op = fake_ca_op;
     counting_op.ca_add_pmt = counting_ca_add_pmt;
@@ -3312,7 +3289,6 @@ int test_pmt_pid_delete_hands_over() {
     a[0] = &ad;
     ad.enabled = 1;
     ad.id = 0;
-    opts.emulate_pids_all = 0;
 
     int aid = pmt_add(0, 14101, 48);
     int bid = pmt_add(0, 14104, 52);
@@ -3374,7 +3350,6 @@ int test_update_pids_tail_elects() {
     a[0] = &ad;
     ad.enabled = 1;
     ad.id = 0;
-    opts.emulate_pids_all = 0;
 
     int ica = add_ca(&fake_ca_op);
     ASSERT(ica >= 0, "could not register the fake CA");
@@ -3449,7 +3424,6 @@ int test_stream_pid_delete_stops_pmt() {
     a[0] = &ad;
     ad.enabled = 1;
     ad.id = 0;
-    opts.emulate_pids_all = 0;
 
     int id = pmt_add(0, 100, 48);
     ASSERT(id >= 0, "could not create the PMT");
@@ -3494,7 +3468,6 @@ int test_pmt_cosmetic_update_keeps_running() {
     a[0] = &ad;
     ad.enabled = 1;
     ad.id = 0;
-    opts.emulate_pids_all = 0;
 
     SCA_op counting_op = fake_ca_op;
     counting_op.ca_add_pmt = counting_ca_add_pmt;
@@ -3607,7 +3580,6 @@ int test_pmt_update_longer_ca_private_data() {
     a[0] = &ad;
     ad.enabled = 1;
     ad.id = 0;
-    opts.emulate_pids_all = 0;
 
     int id = pmt_add(0, 100, 48);
     ASSERT(id >= 0, "could not create the PMT");
@@ -3673,7 +3645,6 @@ int test_pmt_content_update_delta() {
     a[0] = &ad;
     ad.enabled = 1;
     ad.id = 0;
-    opts.emulate_pids_all = 0;
 
     SCA_op counting_op = fake_ca_op;
     counting_op.ca_add_pmt = counting_ca_add_pmt;
@@ -3827,7 +3798,6 @@ int test_ca_update_flag_distinguishes_resend() {
     a[0] = &ad;
     ad.enabled = 1;
     ad.id = 0;
-    opts.emulate_pids_all = 0;
 
     SCA_op counting_op = fake_ca_op;
     counting_op.ca_add_pmt = counting_ca_add_pmt;
@@ -3890,7 +3860,6 @@ int test_handover_stops_stale_holder() {
     a[0] = &ad;
     ad.enabled = 1;
     ad.id = 0;
-    opts.emulate_pids_all = 0;
 
     // B's PMT pid first: B subscribes strictly earlier than A.
     ASSERT(mark_pid_add(0, 0, 60) == 0, "pid 60 should be added");
@@ -4050,7 +4019,6 @@ int test_pmt_update_e2e_single_capmt_update() {
     ad.id = 8;
     a0.enabled = 1;
     a0.id = 0;
-    opts.emulate_pids_all = 0;
     char saved_enigma = opts.enigma;
     opts.enigma = 0;
 
@@ -4218,7 +4186,6 @@ int test_resend_rejected_releases_ca() {
     a[0] = &ad;
     ad.enabled = 1;
     ad.id = 0;
-    opts.emulate_pids_all = 0;
 
     SCA_op failing_op = fake_ca_op;
     failing_op.ca_add_pmt = failing_ca_add_pmt;
@@ -4292,7 +4259,6 @@ int test_version_update_keeps_claims() {
     a[0] = &ad;
     ad.enabled = 1;
     ad.id = 0;
-    opts.emulate_pids_all = 0;
 
     int id = pmt_add(0, 100, 48);
     ASSERT(id >= 0, "could not create the PMT");
