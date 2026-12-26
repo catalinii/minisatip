@@ -1050,26 +1050,28 @@ int update_pids(int aid) {
             SPid *p = &ad->pids[i];
             if (p->flags != PID_STATE_ACTIVE || !p->psi_cached)
                 continue;
+            // Still justified as PSI: keep tracking for a later change.
             if (get_pid_filter(aid, p->pid) >= 0 ||
-                pmt_is_ecm_pid(ad, p->pid)) {
-                p->psi_cached = false;
+                pmt_is_ecm_pid(ad, p->pid))
                 continue;
-            }
+            // A revived PMT may still confirm this pid on its re-parse.
+            if (pmt_pid_pending_parse(ad, p->pid))
+                continue;
             if (p->fd > 0 && ad->del_filters(ad, p->fd, p->pid)) {
                 LOG0("failed to remove cached PSI pid %d", p->pid);
                 rv = 1;
                 continue;
             }
             int nfd = ad->set_pid(ad, p->pid);
-            p->psi_cached = false;
             if (nfd < 0) {
+                // Keep the pid and retry once the old fd is released.
                 p->fd = 0;
-                p->flags = PID_STATE_NEW;
-                if (ad->active_pids > 0)
-                    ad->active_pids--;
+                ad->update_pending = true;
                 rv = 1;
-            } else
+            } else {
+                p->psi_cached = false;
                 p->fd = nfd;
+            }
         }
 #endif
 
@@ -1086,12 +1088,6 @@ int update_pids(int aid) {
 
             if (ad->pids[i].fd <= 0) {
                 int pid = ad->pids[i].pid;
-#ifndef DISABLE_PMT
-                ad->pids[i].psi_cached =
-                    pid >= 32 && get_pid_filter(aid, pid) < 0 &&
-                    !pmt_is_ecm_pid(ad, pid) &&
-                    pmt_is_cached_psi_pid(ad, pid);
-#endif
                 // For pids=all emulation add just the PAT pid. process_pmt will
                 // add the other pids
                 if (opts.emulate_pids_all && pid == 8192)
@@ -1198,6 +1194,11 @@ int tune(int aid, int sid) {
         ad->tp.diseqc_param = ad->diseqc_param;
 
         rv = ad->tune(ad->id, &ad->tp);
+#ifndef DISABLE_PMT
+        // Publish the applied key before any pid update; a failed tune
+        // leaves no trusted key behind.
+        ad->applied_tp_key = (rv >= 0) ? tp_key_of(ad) : STpKey{};
+#endif
         if (rv == -403)
             set_play_error(sid, "Out-of-Range: freq");
         ad->status = -1;
@@ -1229,10 +1230,6 @@ int tune(int aid, int sid) {
             }
         }
         post_tune(ad);
-#ifndef DISABLE_PMT
-        if (rv >= 0)
-            ad->applied_tp_key = tp_key_of(ad);
-#endif
     } else
         LOG("not tuning for sid %d (do_tune=%d, master_sid=%d)", sid,
             ad->do_tune, ad->master_sid);

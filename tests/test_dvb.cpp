@@ -1474,8 +1474,14 @@ static int reclass_del_calls = 0;
 static int reclass_set_pid(adapter *ad, int pid) {
     reclass_set_calls++;
     SPid *p = find_pid(ad->id, pid);
-    if (p)
+    if (p) {
         p->sock = dvb_is_psi(ad, pid) ? 7 : -1;
+        // Mimic dvb_set_psi_pes_filter recording a cache-only PSI route.
+        p->psi_cached = p->sock == 7 && pid >= 32 &&
+                        get_pid_filter(ad->id, pid) < 0 &&
+                        !pmt_is_ecm_pid(ad, pid) &&
+                        pmt_is_cached_psi_pid(ad, pid);
+    }
     return 100 + pid;
 }
 
@@ -1525,15 +1531,29 @@ int test_update_pids_reclass_cached_psi() {
                p->sock == 7,
            "pid 122 opened as cached PSI");
 
-    // The PAT retires the mapping: the pid is reopened on the PES path.
-    pmt->tp_key = {};
+    // The PAT revives the PMT, but until it re-parses the pid stays PSI.
+    pmt_add_active_pmt(&ad, pmt->id);
     ad.pat_processed = 1;
-    ASSERT_EQUAL(update_pids(ad.id), 0, "post-PAT update_pids");
-    ASSERT(reclass_del_calls == 1 && reclass_set_calls == 2,
-           "pid 122 reopened exactly once after the PAT");
+    ASSERT_EQUAL(update_pids(ad.id), 0, "PAT update_pids");
+    ASSERT(reclass_del_calls == 0 && reclass_set_calls == 1 &&
+               p->psi_cached && p->sock == 7,
+           "pending PMT keeps the cached PSI route");
+
+    // The re-parse confirms the ECM pid: PSI stays, still tracked.
+    pmt->ecm_stale = false;
+    ASSERT_EQUAL(update_pids(ad.id), 0, "confirmed update_pids");
+    ASSERT(reclass_del_calls == 0 && reclass_set_calls == 1 &&
+               p->psi_cached && p->sock == 7,
+           "confirmed ECM pid stays PSI");
+
+    // Once the mapping is retired, the pid is reopened on the PES path.
+    pmt->state = PMT_CACHED;
+    ASSERT_EQUAL(update_pids(ad.id), 0, "retired update_pids");
+    ASSERT_EQUAL(reclass_del_calls, 1, "pid 122 removed once after retire");
+    ASSERT_EQUAL(reclass_set_calls, 2, "pid 122 reopened once after retire");
     ASSERT(p && p->flags == PID_STATE_ACTIVE && !p->psi_cached &&
                p->sock == -1,
-           "pid 122 reopened as PES after the PAT");
+           "pid 122 reopened as PES after retirement");
 
     del_filter(ad.pat_filter);
     pmt_del(pmt->id);

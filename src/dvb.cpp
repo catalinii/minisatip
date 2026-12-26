@@ -2074,9 +2074,20 @@ int dvb_set_psi_pes_filter(adapter *ad, int i_pid) {
     if (opts.use_demux_device == USE_PES_FILTERS_AND_DEMUX &&
         ad->demux_pes_deferred && i_pid == ad->demux_pes_pid)
         return dvb_demux_set_pid(ad, i_pid);
-    if (dvb_is_psi(ad, i_pid))
-        return dvb_set_psi_filter(ad, i_pid);
-    else if (opts.use_demux_device == USE_PES_FILTERS_AND_DVR)
+    if (dvb_is_psi(ad, i_pid)) {
+        int fd = dvb_set_psi_filter(ad, i_pid);
+#ifndef DISABLE_PMT
+        // Record when the cache alone decided this PSI route.
+        if (fd >= 0 && i_pid >= 32 && get_pid_filter(ad->id, i_pid) < 0 &&
+            !pmt_is_ecm_pid(ad, i_pid) &&
+            pmt_is_cached_psi_pid(ad, i_pid)) {
+            SPid *p = find_pid(ad->id, i_pid);
+            if (p)
+                p->psi_cached = true;
+        }
+#endif
+        return fd;
+    } else if (opts.use_demux_device == USE_PES_FILTERS_AND_DVR)
         return dvb_set_pid(ad, i_pid);
     else
         return dvb_demux_set_pid(ad, i_pid);

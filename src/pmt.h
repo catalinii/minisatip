@@ -278,6 +278,7 @@ int set_filter_opaque(int id, void *opaque);
 int get_pid_filter(int aid, int pid);
 bool pmt_is_ecm_pid(adapter *ad, int pid);
 bool pmt_is_cached_psi_pid(adapter *ad, int pid);
+bool pmt_pid_pending_parse(adapter *ad, int pid);
 STpKey tp_key_of(adapter *ad);
 int assemble_packet(SFilter *f, uint8_t *b);
 void disable_cw(int pmt_id);

@@ -434,6 +434,27 @@ STpKey tp_key_of(adapter *ad) {
     return key;
 }
 
+// True while a revived PMT claiming this pid has not been re-parsed yet.
+bool pmt_pid_pending_parse(adapter *ad, int pid) {
+    if (!ad)
+        return false;
+    for (int i = 0; i < ad->active_pmts; i++) {
+        SPMT *pmt = get_pmt(ad->active_pmt[i]);
+        if (!pmt)
+            continue;
+        std::lock_guard<SMutex> lock(pmt->mutex);
+        if (pmt->adapter != ad->id || pmt->state == PMT_CACHED ||
+            !pmt->ecm_stale)
+            continue;
+        if (pmt->pid == pid)
+            return true;
+        for (int k = 0; k < pmt->caids; k++)
+            if (pmt->ca[k] && pmt->ca[k]->pid == pid)
+                return true;
+    }
+    return false;
+}
+
 bool pmt_is_cached_psi_pid(adapter *ad, int pid) {
     if (!ad || pid < 32 || pid >= 0x1FFF || ad->pat_processed)
         return false;
@@ -2265,6 +2286,7 @@ int process_pat(int filter, unsigned char *b, int len, void *opaque) {
         return 0;
 
     int pat_len = 0, i, tid = 0, pid, sid, ver;
+    int pat_last_section = b[7];
     adapter *ad = (adapter *)opaque;
     uint8_t new_filter[FILTER_SIZE], new_mask[FILTER_SIZE];
     uint8_t seen_pmts[MAX_PMT];
@@ -2371,7 +2393,7 @@ int process_pat(int filter, unsigned char *b, int len, void *opaque) {
             // The PAT is authoritative on its transponder: lose the stamp.
             {
                 std::lock_guard<SMutex> lock(pmt->mutex);
-                if (pmt->tp_key == cur_key)
+                if (pat_last_section == 0 && pmt->tp_key == cur_key)
                     pmt->tp_key = {};
             }
             if (pmt->state == PMT_CACHED)
@@ -2662,8 +2684,15 @@ int process_pmt(int filter, unsigned char *b, int len, void *opaque) {
             break;
         }
 
-        if (!is_audio && !is_video)
+        if (!is_audio && !is_video) {
+            // Not retained, but the loop bounds still gate the stamp.
+            for (int j = 0; j < es_len; j += pmt_b[i + 6 + j] + 2)
+                if (j + 2 > es_len || j + 2 + pmt_b[i + 6 + j] > es_len) {
+                    es_truncated = true;
+                    break;
+                }
             continue;
+        }
 
         // Add stream-level descriptors from elementary stream info
         if (!pmt_add_stream_pid_descriptors(
@@ -2685,6 +2714,8 @@ int process_pmt(int filter, unsigned char *b, int len, void *opaque) {
         // A truncated ES loop leaves a partial PMT: publish no stamp.
         pmt->tp_key = es_truncated ? STpKey{} : tp_key;
     }
+    // Fresh ECM data can settle pids opened provisionally via the cache.
+    ad->update_pending = true;
 
     if (was_running) {
         // Every new version re-sends with update=1; each CA skips
