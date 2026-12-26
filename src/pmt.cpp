@@ -33,9 +33,11 @@
 #include "utils/ticks.h"
 
 #include <algorithm>
+#include <functional>
 #include <iterator>
 #include <ranges>
 #include <span>
+#include <unordered_map>
 
 #include <arpa/inet.h>
 #include <ctype.h>
@@ -398,90 +400,65 @@ bool pmt_is_ecm_pid(adapter *ad, int pid) {
     return false;
 }
 
-// Losslessly packs ad->tp into 128 bits, under its lock; zero if unstamped.
-STpKey tp_key_of(adapter *ad) {
-    std::lock_guard<SMutex> lock(ad->mutex);
-    int freq = ad->tp.freq.value_or(0);
-    int sr = ad->tp.sr.value_or(0);
-    int sys = ad->tp.sys.value_or(SYS_UNDEFINED);
-    int mtype = ad->tp.mtype.value_or(QAM_AUTO);
-    int src = ad->tp.diseqc.value_or(0);
-    // Presence matters: omitted pol selects a different switch bit.
-    int pol_raw = ad->tp.pol.value_or(-1);
-    int plp_raw = ad->tp.plp_isi.value_or(0);
-    int ds = ad->tp.ds.has_value() ? (ad->tp.ds.value() & 0xFF) : 0;
-    int pls_code = ad->tp.pls_code.value_or(0);
-    int pls_mode = static_cast<int>(ad->tp.pls_mode.value_or(PLS_MODE_ROOT));
-    if (freq <= 0 || freq >= (1 << 28) || sr < 0 || sr >= (1 << 28) ||
-        sys < 0 || sys >= 64 || mtype < 0 || mtype >= 64 || pol_raw < -1 ||
-        pol_raw > 4 || src < 0 || src > 255 || plp_raw < -1 ||
-        plp_raw >= 65534 || pls_code < 0 || pls_code >= 524288 ||
-        pls_mode < 0 || pls_mode > 2)
-        return {};
-    int pol = ad->tp.pol.has_value() ? pol_raw + 1 : 0;
-    int plp = ad->tp.plp_isi.has_value() ? plp_raw + 2 : 0;
-    STpKey key;
-    key.hi = (static_cast<uint64_t>(freq) << 36) |
-             (static_cast<uint64_t>(sr) << 8) |
-             (static_cast<uint64_t>(sys) << 2);
-    key.lo = static_cast<uint64_t>(mtype);
-    key.lo = (key.lo << 4) | static_cast<uint64_t>(pol);
-    key.lo = (key.lo << 8) | static_cast<uint64_t>(src);
-    key.lo = (key.lo << 16) | static_cast<uint64_t>(plp);
-    key.lo = (key.lo << 8) | static_cast<uint64_t>(ds);
-    key.lo = (key.lo << 19) | static_cast<uint64_t>(pls_code);
-    key.lo = (key.lo << 3) | static_cast<uint64_t>(pls_mode);
-    return key;
-}
+// Identity of one adapter's tuning arguments for the PMT cache.
+struct STpIdKey {
+    int aid = -1, freq = 0, sys = 0, mtype = 0, pol = 0, sr = 0;
+    int diseqc = 0, plp = -1, ds = -1, code = -1, mode = -1;
+    bool operator==(const STpIdKey &) const = default;
+};
 
-// True while a reparsable revived PMT claims this pid: only a PMT
-// whose own pid is in the demux can still be re-parsed.
-bool pmt_pid_pending_parse(adapter *ad, int pid) {
-    if (!ad)
-        return false;
-    for (int i = 0; i < ad->active_pmts; i++) {
-        SPMT *pmt = get_pmt(ad->active_pmt[i]);
-        if (!pmt)
-            continue;
-        std::lock_guard<SMutex> lock(pmt->mutex);
-        if (pmt->adapter != ad->id || pmt->state == PMT_CACHED ||
-            !pmt->ecm_stale || pmt->filter < 0)
-            continue;
-        SPid *pp = find_pid(ad->id, pmt->pid);
-        if (!pp || pp->flags != PID_STATE_ACTIVE)
-            continue;
-        if (pmt->pid == pid)
-            return true;
-        for (int k = 0; k < pmt->caids; k++)
-            if (pmt->ca[k] && pmt->ca[k]->pid == pid)
-                return true;
+struct STpIdHash {
+    size_t operator()(const STpIdKey &k) const {
+        size_t h = 0;
+        auto mix = [&h](int v) {
+            h ^= std::hash<int>{}(v) + 0x9E3779B9 + (h << 6) + (h >> 2);
+        };
+        mix(k.aid);
+        mix(k.freq);
+        mix(k.sys);
+        mix(k.mtype);
+        mix(k.pol);
+        mix(k.sr);
+        mix(k.diseqc);
+        mix(k.plp);
+        mix(k.ds);
+        mix(k.code);
+        mix(k.mode);
+        return h;
     }
-    return false;
-}
+};
 
-bool pmt_is_cached_psi_pid(adapter *ad, int pid) {
-    if (!ad || pid < 32 || pid >= 0x1FFF || ad->pat_processed)
-        return false;
-    STpKey cur;
+static std::unordered_map<STpIdKey, int, STpIdHash> tp_ids;
+static SMutex tp_id_mutex;
+static int next_tp_id = 1;
+
+int tp_id_for(adapter *ad) {
+    if (!ad)
+        return 0;
+    STpIdKey key;
     {
         std::lock_guard<SMutex> lock(ad->mutex);
-        cur = ad->applied_tp_key;
+        if (ad->tp.freq.value_or(0) <= 0)
+            return 0;
+        key.aid = ad->id;
+        key.freq = ad->tp.freq.value_or(0);
+        key.sys = ad->tp.sys.value_or(SYS_UNDEFINED);
+        key.mtype = ad->tp.mtype.value_or(QAM_AUTO);
+        key.pol = ad->tp.pol.has_value() ? ad->tp.pol.value() + 1 : 0;
+        key.sr = ad->tp.sr.value_or(0);
+        key.diseqc = ad->tp.diseqc.value_or(0);
+        key.plp = ad->tp.plp_isi.value_or(-1);
+        key.ds = ad->tp.ds.value_or(-1);
+        key.code = ad->tp.pls_code.value_or(-1);
+        key.mode = ad->tp.pls_mode.has_value()
+                       ? static_cast<int>(ad->tp.pls_mode.value())
+                       : -1;
     }
-    if (cur == STpKey{})
-        return false;
-    for (SPMT *pmt : pmts) {
-        // try_lock: never block a tune on a PMT being torn down.
-        std::unique_lock<SMutex> lock(pmt->mutex, std::try_to_lock);
-        if (!lock.owns_lock() || !pmt->enabled || pmt->adapter != ad->id ||
-            pmt->state != PMT_CACHED || pmt->tp_key != cur)
-            continue;
-        if (pmt->pid == pid)
-            return true;
-        for (int k = 0; k < pmt->caids; k++)
-            if (pmt->ca[k] && pmt->ca[k]->pid == pid)
-                return true;
-    }
-    return false;
+    std::lock_guard<SMutex> lock(tp_id_mutex);
+    auto it = tp_ids.find(key);
+    if (it != tp_ids.end())
+        return it->second;
+    return tp_ids[key] = next_tp_id++;
 }
 
 int get_active_filters_for_pid(int master_filter, int aid, int pid, int flags) {
@@ -513,17 +490,9 @@ static int set_filter_flags_locked(SFilter *f, int flags) {
                 mark_pid_deleted(f->adapter, PID_STREAM_ID_UNDEFINED, f->pid,
                                  p);
                 update_pids(f->adapter);
-            } else {
-                // Last software filter gone: recheck a provisional
-                // PSI route on the next adapter pass.
-                if (p && p->flags == PID_STATE_ACTIVE && p->psi_cached) {
-                    adapter *uad = get_adapter(f->adapter);
-                    if (uad)
-                        uad->update_pending = true;
-                }
+            } else
                 LOGM("pid not found or pid in use by %d streams",
                      p ? static_cast<int>(p->sid.size()) : -1);
-            }
         }
     }
     return 0;
@@ -1878,7 +1847,7 @@ int pmt_add(int aid, int sid, int pmt_pid) {
     pmt->version = -1;
     pmt->state = PMT_STOPPED;
     pmt->ecm_stale = false;
-    pmt->tp_key = {};
+    pmt->tp_id = 0;
     // PMT slots are reused: drop the previous key.
     pmt->cw.store(nullptr);
     pmt->opaque = NULL;
@@ -2041,8 +2010,6 @@ void clear_pmt_for_adapter(int aid) {
         ad->pat_processed = 0;
         ad->transponder_id = 0;
         ad->pat_ver = 0;
-        ad->pat_sec_seen.clear();
-        ad->pat_seen_pids.clear();
         memset(filter, 0, FILTER_SIZE);
         memset(mask, 0, FILTER_SIZE);
         set_filter_mask(ad->pat_filter, filter, mask);
@@ -2295,25 +2262,14 @@ void cat_filter_users(int aid, int delta) {
         ad->cat_users += delta;
 }
 
-// All sections 0..last of the tracked version have arrived.
-static bool pat_version_complete(adapter *ad, int last) {
-    int max_sec = -1;
-    for (int s : ad->pat_sec_seen)
-        max_sec = std::max(max_sec, s);
-    return max_sec == last && ad->pat_sec_seen.size() == (size_t)last + 1;
-}
-
 int process_pat(int filter, unsigned char *b, int len, void *opaque) {
     if (len < 12 || b[0] != 0 || !(b[5] & 1))
         return 0;
 
     int pat_len = 0, i, tid = 0, pid, sid, ver;
-    int pat_section = b[6], pat_last_section = b[7];
-    if (pat_section > pat_last_section)
-        LOG_AND_RETURN(0, "PAT: section %d beyond last %d", pat_section,
-                       pat_last_section);
     adapter *ad = (adapter *)opaque;
     uint8_t new_filter[FILTER_SIZE], new_mask[FILTER_SIZE];
+    uint8_t seen_pmts[MAX_PMT];
     pat_len = len - 4; // remove crc
     tid = b[3] * 256 + b[4];
     ver = (b[5] & 0x3e) >> 1;
@@ -2325,20 +2281,11 @@ int process_pat(int filter, unsigned char *b, int len, void *opaque) {
         LOG_AND_RETURN(0, "Adapter %d no longer enabled, not processing PAT",
                        ad->id);
 
-    bool pat_new_version = true;
-    if (ad->transponder_id == tid && ad->pat_ver == ver) {
-        // Same version: only unseen sections carry new information.
-        if (ad->pat_sec_seen.count(pat_section))
-            LOG_AND_RETURN(0, "PAT AD %d: tsid %d version %d", ad->id, tid,
-                           ver);
-        pat_new_version = false;
-    } else {
-        // New transponder or version: restart section tracking and
-        // drop the previous version's authority until complete.
-        ad->pat_sec_seen.clear();
-        ad->pat_seen_pids.clear();
-        ad->pat_processed = 0;
-    }
+    if ((ad->transponder_id == tid) &&
+        (ad->pat_ver == ver)) // pat already processed
+        LOG_AND_RETURN(0, "PAT AD %d: tsid %d version %d", ad->id, tid, ver);
+
+    memset(seen_pmts, 0, sizeof(seen_pmts));
 
     if (ad->pat_processed && ad->transponder_id == tid && ad->pat_ver != ver) {
         LOG("PAT AD %d new version for transponder %d, version %d", ad->id,
@@ -2355,9 +2302,6 @@ int process_pat(int filter, unsigned char *b, int len, void *opaque) {
     ad->pat_ver = ver;
     ad->transponder_id = tid;
 
-    ad->pat_sec_seen.insert(pat_section);
-    // Narrow the PAT filter only once the version is complete: with
-    // REVERSE matching, narrowing now would reject later sections.
     memset(new_filter, 0, sizeof(new_filter));
     memset(new_mask, 0, sizeof(new_mask));
     new_filter[1] = b[3];
@@ -2366,22 +2310,15 @@ int process_pat(int filter, unsigned char *b, int len, void *opaque) {
     new_mask[2] = 0xFF;
     new_filter[3] = b[5];
     new_mask[3] = 0xFF;
-    // Narrow the PAT filter only once the version is complete: with
-    // REVERSE matching, narrowing now would reject later sections.
-    if (pat_version_complete(ad, pat_last_section)) {
-        set_filter_mask(filter, new_filter, new_mask);
-        set_filter_flags(filter,
-                         FILTER_PERMANENT | FILTER_REVERSE | FILTER_CRC);
-    }
+    set_filter_mask(filter, new_filter, new_mask);
+    set_filter_flags(filter, FILTER_PERMANENT | FILTER_REVERSE | FILTER_CRC);
     pat_len -= 9;
     b += 8;
     LOG("PAT Adapter %d, Transponder ID %d, version %d, len %d", ad->id, tid,
         ad->pat_ver, pat_len);
     if (pat_len > 1500)
         return 0;
-    // Continuation sections of the same version only add to the set.
-    if (pat_new_version)
-        ad->active_pmts = 0;
+    ad->active_pmts = 0;
 
     for (i = 0; i < pat_len; i += 4) {
         SPMT *existing_pmt = NULL;
@@ -2391,10 +2328,10 @@ int process_pat(int filter, unsigned char *b, int len, void *opaque) {
         LOG("Adapter %d, PMT %d sid %d (%04X), pid %d", ad->id,
             existing_pmt ? existing_pmt->id : -1, sid, sid, pid);
 
+        if (existing_pmt)
+            seen_pmts[existing_pmt->id] = 1;
+
         if (sid > 0) {
-            // Track the advertised identity, not the pool slot: a PMT
-            // parsed between sections gets a slot the union predates.
-            ad->pat_seen_pids.insert(((uint32_t)sid << 13) | (uint32_t)pid);
             int pmt_id = -1;
             if (existing_pmt) {
                 pmt_id = existing_pmt->id;
@@ -2402,63 +2339,33 @@ int process_pat(int filter, unsigned char *b, int len, void *opaque) {
             }
             SPMT *pmt = get_pmt(pmt_id);
             if (!pmt || (pmt->filter == -1)) {
-                // Reuse a pending filter for this PMT pid instead of
-                // chaining another one on every PAT replay.
-                int fid = -1;
-                for (SFilter *o : filters)
-                    if (o->adapter == ad->id && o->pid == pid &&
-                        o->callback == (filter_function)process_pmt) {
-                        fid = o->id;
-                        break;
-                    }
-                if (fid < 0) {
-                    memset(new_filter, 0, sizeof(new_filter));
-                    memset(new_mask, 0, sizeof(new_mask));
-                    new_filter[1] = b[i];
-                    new_mask[1] = 0xFF;
-                    new_filter[2] = b[i + 1];
-                    new_mask[2] = 0xFF;
-                    fid = add_filter_mask(
-                        ad->id, pid, (void *)process_pmt, pmt,
-                        opts.pmt_scan && (existing_pmt == NULL)
-                            ? FILTER_ADD_REMOVE | FILTER_CRC
-                            : 0,
-                        new_filter, new_mask);
-                } else
-                    set_filter_opaque(fid, pmt);
+                memset(new_filter, 0, sizeof(new_filter));
+                memset(new_mask, 0, sizeof(new_mask));
+                new_filter[1] = b[i];
+                new_mask[1] = 0xFF;
+                new_filter[2] = b[i + 1];
+                new_mask[2] = 0xFF;
+                int fid =
+                    add_filter_mask(ad->id, pid, (void *)process_pmt, pmt,
+                                    opts.pmt_scan && (existing_pmt == NULL)
+                                        ? FILTER_ADD_REMOVE | FILTER_CRC
+                                        : 0,
+                                    new_filter, new_mask);
                 // A revived PMT keeps everything but its filter: hand the new
                 // one over now so it can start straight away.
                 if (pmt && fid >= 0)
                     pmt->filter = fid;
             }
+            if (pmt_id >= 0)
+                seen_pmts[pmt_id] = 1;
         }
     }
 
-    // Absence retires a stamp only once every section arrived: other
-    // sections may still list the service on a multi-section PAT.
-    bool pat_complete = pat_version_complete(ad, pat_last_section);
-    if (pat_complete) {
-        // A PMT missing from the PAT is never stopped by election, so
-        // retire its CA registration here (cached PMTs hold none).
-        STpKey cur_key;
-        {
-            std::lock_guard<SMutex> lock(ad->mutex);
-            cur_key = ad->applied_tp_key;
-        }
-        for (SPMT *pmt : pmts) {
-            uint32_t key =
-                ((uint32_t)pmt->sid << 13) | (uint32_t)pmt->pid;
-            bool seen = ad->pat_seen_pids.find(key) != ad->pat_seen_pids.end();
-            if (pmt->adapter != ad->id || seen)
-                continue;
-            // The PAT is authoritative on its transponder: lose the stamp.
-            {
-                std::lock_guard<SMutex> lock(pmt->mutex);
-                if (pmt->tp_key == cur_key)
-                    pmt->tp_key = {};
-            }
-            if (pmt->state == PMT_CACHED)
-                continue;
+    // A PMT missing from the PAT is never stopped by the election, so
+    // retire its CA registration here (cached PMTs hold none).
+    for (SPMT *pmt : pmts)
+        if (pmt->adapter == ad->id && pmt->state != PMT_CACHED &&
+            seen_pmts[pmt->id] == 0) {
             LOG("Caching PMT %d (%s) and filter %d as it is not "
                 "present in the new PAT",
                 pmt->id, pmt->name, pmt->filter);
@@ -2469,9 +2376,9 @@ int process_pat(int filter, unsigned char *b, int len, void *opaque) {
             } else
                 cache_pmt_for_adapter(ad, pmt);
         }
-        ad->pat_processed = 1;
-    }
+
     update_pids(ad->id);
+    ad->pat_processed = 1;
     return 0;
 }
 
@@ -2551,18 +2458,11 @@ descriptor_t create_descriptor(const uint8_t *data) {
     return desc;
 }
 
-bool pmt_add_descriptors(SPMT *pmt, unsigned char *pi, int len) {
+void pmt_add_descriptors(SPMT *pmt, unsigned char *pi, int len) {
     int pi_len;
 
     for (int i = 0; i < len; i += pi_len + 2) {
-        if (i + 2 > len)
-            return false;
         pi_len = pi[i + 1];
-        if (i + 2 + pi_len > len)
-            return false;
-        // A CA descriptor carries at least CAID plus CAPID.
-        if (pi[i] == 0x09 && pi_len < 4)
-            return false;
 
         // Store all descriptors (skipping already existing)
         descriptor_t d = create_descriptor(pi + i);
@@ -2583,22 +2483,14 @@ bool pmt_add_descriptors(SPMT *pmt, unsigned char *pi, int len) {
             pmt_add_caid(pmt, caid, capid, pi + i + 6, pi_len - 4);
         }
     }
-    return true;
 }
 
-bool pmt_add_stream_pid_descriptors(SPMT *pmt, SStreamPid &sp,
+void pmt_add_stream_pid_descriptors(SPMT *pmt, SStreamPid &sp,
                                     unsigned char *es, int len) {
     int es_len;
 
     for (int i = 0; i < len; i += es_len + 2) {
-        if (i + 2 > len)
-            return false;
         es_len = es[i + 1];
-        if (i + 2 + es_len > len)
-            return false;
-        // A CA descriptor carries at least CAID plus CAPID.
-        if (es[i] == 0x09 && es_len < 4)
-            return false;
 
         descriptor_t d = create_descriptor(es + i);
 
@@ -2618,7 +2510,6 @@ bool pmt_add_stream_pid_descriptors(SPMT *pmt, SStreamPid &sp,
             pmt_add_caid(pmt, caid, capid, es + i + 6, es_len - 4);
         }
     }
-    return true;
 }
 
 size_t pmt_add_stream_pid(SPMT *pmt, int pid, uint8_t type, bool is_audio,
@@ -2690,17 +2581,6 @@ int process_pmt(int filter, unsigned char *b, int len, void *opaque) {
         old_registered = pmt->ca_registered_mask;
     else
         release_pmt_claims(ad, pmt);
-    // Snapshot the claims so a truncated parse can put them back: the
-    // rebuild below overwrites them in place as it goes.
-    uint16_t saved_caids = pmt->caids;
-    int saved_ca_id[MAX_CAID], saved_ca_pid[MAX_CAID];
-    std::vector<uint8_t> saved_ca_data[MAX_CAID];
-    for (int k = 0; k < saved_caids; k++)
-        if (pmt->ca[k]) {
-            saved_ca_id[k] = pmt->ca[k]->id;
-            saved_ca_pid[k] = pmt->ca[k]->pid;
-            saved_ca_data[k] = pmt->ca[k]->private_data;
-        }
     reset_pmt_ca(pmt);
 
     pmt_len = ((b[1] & 0xF) << 8) + b[2];
@@ -2723,12 +2603,11 @@ int process_pmt(int filter, unsigned char *b, int len, void *opaque) {
     pmt->descriptors.clear();
     pmt->stream_pids.clear();
 
-    es_len = 0;
-    bool es_truncated = (9 + pi_len > pmt_len - 4);
     // Add PMT level desciptors from program info
-    if (pi_len > 0 && pi_len < pmt_len &&
-        !pmt_add_descriptors(pmt, pi, pi_len))
-        es_truncated = true;
+    if (pi_len > 0 && pi_len < pmt_len)
+        pmt_add_descriptors(pmt, pi, pi_len);
+
+    es_len = 0;
     for (i = 9 + pi_len; i < pmt_len - 4; i += (es_len) + 5) // reading streams
     {
         es_len = (pmt_b[i + 3] & 0xF) * 256 + pmt_b[i + 4];
@@ -2755,60 +2634,29 @@ int process_pmt(int filter, unsigned char *b, int len, void *opaque) {
             pid, spid, spid, stype, isAC3 ? " [AC3]" : "", es_len, i,
             pmt->caids);
 
-        if ((es_len + i + 5 > pmt_len - 4) || (es_len < 0)) {
+        if ((es_len + i + 5 > pmt_len) || (es_len < 0)) {
             LOGM("pmt processing complete, es_len + i %d, len %d, es_len %d",
                  es_len + i, pmt_len, es_len);
-            es_truncated = true;
             break;
         }
 
-        if (!is_audio && !is_video) {
-            // Not retained, but the loop bounds still gate the stamp.
-            for (int j = 0; j < es_len; j += pmt_b[i + 6 + j] + 2) {
-                if (j + 2 > es_len || j + 2 + pmt_b[i + 6 + j] > es_len ||
-                    (pmt_b[i + 5 + j] == 0x09 && pmt_b[i + 6 + j] < 4)) {
-                    es_truncated = true;
-                    break;
-                }
-            }
+        if (!is_audio && !is_video)
             continue;
-        }
 
         // Add stream-level descriptors from elementary stream info
-        if (!pmt_add_stream_pid_descriptors(
-                pmt, pmt->stream_pids[stream_pid_id], pmt_b + i + 5, es_len))
-            es_truncated = true;
+        pmt_add_stream_pid_descriptors(pmt, pmt->stream_pids[stream_pid_id],
+                                       pmt_b + i + 5, es_len);
     }
     // Add the PCR pid if it's independent
     if (pcr_pid > 0 && pcr_pid < 8191)
         pmt_add_stream_pid(pmt, pcr_pid, 0, false, false);
 
-    STpKey tp_key;
-    {
-        std::lock_guard<SMutex> lock(ad->mutex);
-        tp_key = ad->applied_tp_key;
-    }
+    int tp_id = tp_id_for(ad);
     {
         std::lock_guard<SMutex> lock(pmt->mutex);
-        if (es_truncated) {
-            // Partial parse: keep the old claims pending and publish
-            // no stamp, so a complete same-version retry still parses.
-            for (int k = 0; k < saved_caids; k++)
-                if (pmt->ca[k]) {
-                    pmt->ca[k]->id = saved_ca_id[k];
-                    pmt->ca[k]->pid = saved_ca_pid[k];
-                    pmt->ca[k]->private_data = saved_ca_data[k];
-                }
-            pmt->caids = saved_caids;
-            pmt->ecm_stale = true;
-            pmt->tp_key = {};
-        } else {
-            pmt->ecm_stale = false;
-            pmt->tp_key = tp_key;
-        }
+        pmt->ecm_stale = false;
+        pmt->tp_id = tp_id;
     }
-    // Fresh ECM data can settle pids opened provisionally via the cache.
-    ad->update_pending = true;
 
     if (was_running) {
         // Every new version re-sends with update=1; each CA skips

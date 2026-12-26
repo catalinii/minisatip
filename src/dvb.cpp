@@ -2059,53 +2059,39 @@ int dvb_set_psi_filter(adapter *ad, int i_pid) {
     return fd;
 }
 
-#ifndef DISABLE_PMT
-// One cache lookup feeds both the route and the provisional mark,
-// so a concurrent teardown cannot split them across two lookups.
-static int dvb_is_psi_cached(adapter *ad, int pid, bool *via_cache) {
-    bool cached = false;
-    if (pid >= 32 && pid < 0x1FFF)
-        cached = pmt_is_cached_psi_pid(ad, pid);
-    if (via_cache)
-        *via_cache = cached;
+int dvb_is_psi(adapter *ad, int pid) {
     if (pid < 32)
         return 1;
-    if (get_pid_filter(ad->id, pid) >= 0 || pmt_is_ecm_pid(ad, pid) ||
-        cached)
-        return 1;
-    return 0;
-}
-#endif
-
-int dvb_is_psi(adapter *ad, int pid) {
 #ifndef DISABLE_PMT
-    return dvb_is_psi_cached(ad, pid, NULL);
-#else
-    return pid < 32;
+    if (get_pid_filter(ad->id, pid) >= 0 || pmt_is_ecm_pid(ad, pid))
+        return 1;
+    // Any PMT parsed under this tuning, cached or not, marks its
+    // PMT pid and ECM pids as PSI before the PAT is read.
+    int cur = tp_id_for(ad);
+    if (cur)
+        for (SPMT *pmt : pmts) {
+            // try_lock: never block a tune on a PMT being torn down.
+            std::unique_lock<SMutex> lock(pmt->mutex, std::try_to_lock);
+            if (!lock.owns_lock() || !pmt->enabled ||
+                pmt->adapter != ad->id || pmt->tp_id != cur)
+                continue;
+            if (pmt->pid == pid)
+                return 1;
+            for (int k = 0; k < pmt->caids; k++)
+                if (pmt->ca[k] && pmt->ca[k]->pid == pid)
+                    return 1;
+        }
 #endif
+    return 0;
 }
 
 int dvb_set_psi_pes_filter(adapter *ad, int i_pid) {
     if (opts.use_demux_device == USE_PES_FILTERS_AND_DEMUX &&
         ad->demux_pes_deferred && i_pid == ad->demux_pes_pid)
         return dvb_demux_set_pid(ad, i_pid);
-#ifndef DISABLE_PMT
-    bool via_cache = false;
-    int is_psi = dvb_is_psi_cached(ad, i_pid, &via_cache);
-#else
-    int is_psi = dvb_is_psi(ad, i_pid);
-#endif
-    if (is_psi) {
-        int fd = dvb_set_psi_filter(ad, i_pid);
-#ifndef DISABLE_PMT
-        if (fd >= 0 && via_cache) {
-            SPid *p = find_pid(ad->id, i_pid);
-            if (p)
-                p->psi_cached = true;
-        }
-#endif
-        return fd;
-    } else if (opts.use_demux_device == USE_PES_FILTERS_AND_DVR)
+    if (dvb_is_psi(ad, i_pid))
+        return dvb_set_psi_filter(ad, i_pid);
+    else if (opts.use_demux_device == USE_PES_FILTERS_AND_DVR)
         return dvb_set_pid(ad, i_pid);
     else
         return dvb_demux_set_pid(ad, i_pid);

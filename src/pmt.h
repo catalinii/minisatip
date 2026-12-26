@@ -173,7 +173,7 @@ typedef struct struct_pmt {
     char state; // PMT state (PMT_STOPPED, PMT_STARTING, PMT_RUNNING,
                 // PMT_STOPPING)
     bool ecm_stale{false}; // Cleared on parse; guards revived ECM routing.
-    STpKey tp_key; // Packed tuning arguments; zero is unstamped.
+    int tp_id = 0; // Tuning identity from tp_id_for(); 0 is unstamped.
     char best;  // elected into the active set this election
     int filter;
     int64_t start_time;
@@ -277,9 +277,9 @@ int set_filter_flags(int id, int flags);
 int set_filter_opaque(int id, void *opaque);
 int get_pid_filter(int aid, int pid);
 bool pmt_is_ecm_pid(adapter *ad, int pid);
-bool pmt_is_cached_psi_pid(adapter *ad, int pid);
-bool pmt_pid_pending_parse(adapter *ad, int pid);
-STpKey tp_key_of(adapter *ad);
+// Tuning identity for an adapter's current tuning arguments: same
+// arguments on the same adapter always yield the same nonzero id.
+int tp_id_for(adapter *ad);
 int assemble_packet(SFilter *f, uint8_t *b);
 void disable_cw(int pmt_id);
 void expire_cw_for_pmt(int pmt_id, int parity, int64_t min_expiry);

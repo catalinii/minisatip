@@ -1018,16 +1018,10 @@ int update_pids(int aid) {
                          ad->pids[i].pid);
                     rv = 1;
                 }
-            } else if (ad->pids[i].psi_cached) {
-                // Counted at open but left without a filter by a
-                // failed replacement: balance the active count here.
-                if (ad->active_pids > 0)
-                    ad->active_pids--;
             }
             ad->pids[i].fd = 0;
             ad->pids[i].filter = -1;
             ad->pids[i].pmt = -1;
-            ad->pids[i].psi_cached = false;
             ad->pids[i].order = 0;
             ad->pids[i].flags = 0;
             ad->pids[i].packets2 = 0;
@@ -1047,39 +1041,6 @@ int update_pids(int aid) {
             if (ad->pids[i].flags == PID_STATE_NEW)
                 pmt_pid_add(ad, ad->pids[i].pid);
     }
-
-    // A pid opened as PSI only via the cache is reopened once the PAT
-    // is authoritative and no longer classifies it as PSI.
-    if (ad->pat_processed && ad->set_pid && ad->del_filters)
-        for (i = 0; i < MAX_PIDS; i++) {
-            SPid *p = &ad->pids[i];
-            if (p->flags != PID_STATE_ACTIVE || !p->psi_cached)
-                continue;
-            // Still justified with a working filter: keep tracking it.
-            if (p->fd > 0 && (get_pid_filter(aid, p->pid) >= 0 ||
-                              pmt_is_ecm_pid(ad, p->pid)))
-                continue;
-            // Only a pid with a usable filter waits for the re-parse;
-            // a filter-less pid must recover its demux filter first.
-            if (p->fd > 0 && pmt_pid_pending_parse(ad, p->pid))
-                continue;
-            if (p->fd > 0 && ad->del_filters(ad, p->fd, p->pid)) {
-                LOG0("failed to remove cached PSI pid %d", p->pid);
-                rv = 1;
-                continue;
-            }
-            int nfd = ad->set_pid(ad, p->pid);
-            if (nfd < 0) {
-                // No working filter left: retry on the next update pass
-                // without touching the active count or the pid flags.
-                p->fd = 0;
-                ad->update_pending = true;
-                rv = 1;
-            } else {
-                p->psi_cached = false;
-                p->fd = nfd;
-            }
-        }
 #endif
 
     for (i = 0; i < MAX_PIDS; i++)
@@ -1119,21 +1080,8 @@ int update_pids(int aid) {
                     ad->max_active_pids = ad->active_pids;
             }
             ad->pids[i].flags = PID_STATE_ACTIVE;
-            if (ad->pids[i].pid == 0) {
+            if (ad->pids[i].pid == 0)
                 ad->pat_processed = 0;
-                ad->pat_sec_seen.clear();
-                ad->pat_seen_pids.clear();
-#ifndef DISABLE_PMT
-                // A reopened PAT pid must re-acquire the PAT: reset
-                // the filter so the unchanged version is not skipped.
-                if (ad->pat_filter >= 0 && get_filter(ad->pat_filter)) {
-                    uint8_t f[FILTER_SIZE] = {}, m[FILTER_SIZE] = {};
-                    set_filter_mask(ad->pat_filter, f, m);
-                    set_filter_flags(ad->pat_filter,
-                                     FILTER_PERMANENT | FILTER_CRC);
-                }
-#endif
-            }
             ad->pids[i].packets = 0;
             ad->pids[i].packets2 = 0;
             ad->pids[i].cc = -1;
@@ -1214,11 +1162,6 @@ int tune(int aid, int sid) {
         ad->tp.diseqc_param = ad->diseqc_param;
 
         rv = ad->tune(ad->id, &ad->tp);
-#ifndef DISABLE_PMT
-        // Publish the applied key before any pid update; a failed tune
-        // leaves no trusted key behind.
-        ad->applied_tp_key = (rv >= 0) ? tp_key_of(ad) : STpKey{};
-#endif
         if (rv == -403)
             set_play_error(sid, "Out-of-Range: freq");
         ad->status = -1;
@@ -1231,11 +1174,6 @@ int tune(int aid, int sid) {
         ad->is_t2mi = 0;
         ad->drop_buffer = 1; // read_dmx() flushes the existing buffer
         ad->rlen = 0;
-        // Fresh PAT context first (defaults stay in the post_tune
-        // below, after the other streams close without deleting them).
-#ifndef DISABLE_PMT
-        pmt_tune(ad);
-#endif
         if (ad->sid_cnt > 1) // the master changed the frequency
         {
             // close_stream() locks each stream, which comes before the
@@ -1403,7 +1341,6 @@ int mark_pid_add(int sid, int aid, int _pid) {
                 ad->pids[i].order = ad->next_pid_order();
             ad->pids[i].pmt = -1;
             ad->pids[i].filter = -1;
-            ad->pids[i].psi_cached = false;
             ad->pids[i].sock = -1;
             return 0;
         }
@@ -1461,10 +1398,6 @@ int compare_tunning_parameters(int aid, transponder *tp) {
          ad->tp.sr.value_or(0), ad->tp.mtype.value_or(QAM_AUTO), ad_sys);
     if ((abs(tp->freq.value_or(0) - ad->tp.freq.value_or(0)) > 1000) ||
         tp->plp_isi != ad->tp.plp_isi ||
-        tp->ds.value_or(0) != ad->tp.ds.value_or(0) ||
-        tp->pls_code.value_or(0) != ad->tp.pls_code.value_or(0) ||
-        tp->pls_mode.value_or(PLS_MODE_ROOT) !=
-            ad->tp.pls_mode.value_or(PLS_MODE_ROOT) ||
         get_absolute_source_for_adapter(aid, tp->diseqc.value_or(0), tp_sys) !=
             ad->tp.diseqc ||
         (tp_sys != SYS_UNDEFINED && tp_sys != ad_sys) ||

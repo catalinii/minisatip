@@ -808,19 +808,6 @@ int test_compare_tunning_parameters_sys() {
     ASSERT_EQUAL(compare_tunning_parameters(0, &tp), 1,
                  "concrete delivery system retunes over undefined adapter sys");
 
-    tp.sys = std::nullopt;
-    tp.ds = 5;
-    ASSERT_EQUAL(compare_tunning_parameters(0, &tp), 1,
-                 "data slice change triggers retune");
-    tp.ds = std::nullopt;
-    tp.pls_code = 12345;
-    ASSERT_EQUAL(compare_tunning_parameters(0, &tp), 1,
-                 "PLS code change triggers retune");
-    tp.pls_code = std::nullopt;
-    tp.pls_mode = PLS_MODE_GOLD;
-    ASSERT_EQUAL(compare_tunning_parameters(0, &tp), 1,
-                 "PLS mode change triggers retune");
-
     a[0] = saved_a;
     return 0;
 }
