@@ -173,7 +173,8 @@ typedef struct struct_pmt {
     char state; // PMT state (PMT_STOPPED, PMT_STARTING, PMT_RUNNING,
                 // PMT_STOPPING)
     bool ecm_stale{false}; // Cleared on parse; guards revived ECM routing.
-    int transponder_id = 0; // TSID of the PAT this PMT was parsed under.
+    int transponder_id = -1; // TSID of the PAT this PMT was parsed
+                             // under; -1 is unstamped, 0 is a valid TSID.
     char best;  // elected into the active set this election
     int filter;
     int64_t start_time;
@@ -278,9 +279,9 @@ int set_filter_opaque(int id, void *opaque);
 int get_pid_filter(int aid, int pid);
 bool pmt_is_ecm_pid(adapter *ad, int pid);
 // Records the TSID the PAT advertised for an adapter's current
-// tuning, and returns the TSID last recorded for it (0 if unknown).
+// tuning; the lookup returns no value if that tuning is unknown.
 void tp_learn_tsis(adapter *ad, int tsid);
-int tp_current_tsis(adapter *ad);
+std::optional<int> tp_current_tsis(adapter *ad);
 int assemble_packet(SFilter *f, uint8_t *b);
 void disable_cw(int pmt_id);
 void expire_cw_for_pmt(int pmt_id, int parity, int64_t min_expiry);

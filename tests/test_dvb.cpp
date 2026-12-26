@@ -1451,6 +1451,14 @@ int test_dvb_is_psi_cached_tsid() {
     ASSERT_EQUAL(dvb_is_psi(&ad, 122), 1, "cached ECM pid is PSI pre-PAT");
     ASSERT_EQUAL(dvb_is_psi(&ad, 200), 0, "cached stream pid is not PSI");
 
+    // Unset fields normalize to the tuner defaults: explicit auto matches.
+    ad.tp.fec = FEC_AUTO;
+    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 1, "explicit auto FEC is PSI");
+    // A different frontend field is a different identity: no match.
+    ad.tp.fec = FEC_1_2;
+    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0, "different FEC ECM is not PSI");
+    ad.tp.fec = std::nullopt;
+
     // Same tuning on another adapter learned no TSID: no match.
     adapter other{};
     other.id = 1;
@@ -1467,6 +1475,56 @@ int test_dvb_is_psi_cached_tsid() {
     int fresh = pmt_add(ad.id, 101, 108);
     ASSERT(fresh >= 0, "fresh PMT added");
     ASSERT_EQUAL(dvb_is_psi(&ad, 108), 0, "unstamped PMT pid is not PSI");
+
+    del_filter(ad.pat_filter);
+    pmt_del(fresh);
+    pmt_del(pmt->id);
+    a[0] = saved;
+    return 0;
+}
+
+int test_dvb_is_psi_cached_tsid_zero() {
+    adapter *saved = a[0];
+    adapter ad{};
+    ad.id = 0;
+    ad.enabled = 1;
+    ad.type = ADAPTER_DVB;
+    ad.pids[0].pid = 300;
+    ad.pids[0].flags = PID_STATE_ACTIVE;
+    ad.pids[0].sid.insert(0);
+    a[0] = &ad;
+    ad.tp.freq = 11500000;
+    ad.tp.sys = SYS_DVBS2;
+    ad.tp.pol = 2;
+    ad.tp.sr = 22000000;
+    ad.tp.diseqc = 1;
+
+    ad.pat_filter = add_filter(ad.id, 0, (void *)process_pat, &ad,
+                               FILTER_PERMANENT | FILTER_CRC);
+    uint8_t pat[32];
+    uint8_t sec[64];
+    int pat_len = build_test_pat(pat, 0, 1, 200, 300);
+    ASSERT_EQUAL(process_pat(ad.pat_filter, pat, pat_len, &ad), 0,
+                 "TSID 0 PAT processed");
+    int f1 = add_filter(ad.id, 300, (void *)process_pmt, nullptr, 0);
+    int sec_len = build_test_pmt(sec, 200, 1, 400, 0x0650, 322, 400);
+    ASSERT_EQUAL(process_pmt(f1, sec, sec_len, nullptr), 0, "PMT parsed");
+    SPMT *pmt = get_all_pmt_for_sid(ad.id, 200);
+    ASSERT(pmt != nullptr && pmt->transponder_id == 0,
+           "PMT stamped with TSID 0");
+
+    // TSID 0 is a real stamp, distinct from unknown: cached PMTs match.
+    clear_pmt_for_adapter(ad.id);
+    ASSERT_EQUAL(dvb_is_psi(&ad, 300), 1, "TSID 0 PMT pid is PSI pre-PAT");
+    ASSERT_EQUAL(dvb_is_psi(&ad, 322), 1, "TSID 0 ECM pid is PSI pre-PAT");
+    ASSERT_EQUAL(dvb_is_psi(&ad, 400), 0, "TSID 0 stream pid is not PSI");
+
+    int fresh = pmt_add(ad.id, 201, 308);
+    ASSERT(fresh >= 0, "fresh PMT added");
+    SPMT *fresh_pmt = get_pmt(fresh);
+    ASSERT(fresh_pmt != nullptr && fresh_pmt->transponder_id == -1,
+           "fresh PMT is unstamped");
+    ASSERT_EQUAL(dvb_is_psi(&ad, 308), 0, "unstamped PMT pid is not PSI");
 
     del_filter(ad.pat_filter);
     pmt_del(fresh);
@@ -1530,6 +1588,8 @@ int main() {
               "test dvb_is_psi ignores stale ECM pids after retune");
     TEST_FUNC(test_dvb_is_psi_cached_tsid(),
               "test dvb_is_psi uses cached PMT and ECM pids before PAT");
+    TEST_FUNC(test_dvb_is_psi_cached_tsid_zero(),
+              "test dvb_is_psi uses cached PMT and ECM pids for TSID 0");
 #endif
     return 0;
 }

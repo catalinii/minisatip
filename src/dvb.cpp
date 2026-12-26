@@ -2067,13 +2067,13 @@ int dvb_is_psi(adapter *ad, int pid) {
         return 1;
     // Any PMT parsed under this tuning, cached or not, marks its
     // PMT pid and ECM pids as PSI before the PAT is read.
-    int tsid = tp_current_tsis(ad);
+    std::optional<int> tsid = tp_current_tsis(ad);
     if (tsid)
         for (SPMT *pmt : pmts) {
             // try_lock: never block a tune on a PMT being torn down.
             std::unique_lock<SMutex> lock(pmt->mutex, std::try_to_lock);
             if (!lock.owns_lock() || !pmt->enabled ||
-                pmt->adapter != ad->id || pmt->transponder_id != tsid)
+                pmt->adapter != ad->id || pmt->transponder_id != *tsid)
                 continue;
             if (pmt->pid == pid)
                 return 1;

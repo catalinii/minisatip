@@ -400,10 +400,12 @@ bool pmt_is_ecm_pid(adapter *ad, int pid) {
     return false;
 }
 
-// Tuning arguments keying the last TSID the PAT advertised for them.
+// Tuning arguments keying the last TSID the PAT advertised for
+// them, normalized to the defaults dvb_tune() applies when unset.
 struct STpTsisKey {
     int aid = -1, freq = 0, sys = 0, mtype = 0, pol = 0, sr = 0;
     int diseqc = 0, plp = -1, ds = -1, code = -1, mode = -1;
+    int fec = 0, ro = 0, plts = 0, bw = 0, gi = 0, tmode = 0, inv = 0;
     bool operator==(const STpTsisKey &) const = default;
 };
 
@@ -424,6 +426,13 @@ struct STpTsisHash {
         mix(k.ds);
         mix(k.code);
         mix(k.mode);
+        mix(k.fec);
+        mix(k.ro);
+        mix(k.plts);
+        mix(k.bw);
+        mix(k.gi);
+        mix(k.tmode);
+        mix(k.inv);
         return h;
     }
 };
@@ -449,11 +458,18 @@ static STpTsisKey tp_key_for(adapter *ad) {
     key.mode = ad->tp.pls_mode.has_value()
                    ? static_cast<int>(ad->tp.pls_mode.value())
                    : -1;
+    key.fec = ad->tp.fec.value_or(FEC_AUTO);
+    key.ro = ad->tp.ro.value_or(ROLLOFF_AUTO);
+    key.plts = ad->tp.plts.value_or(PILOT_AUTO);
+    key.bw = ad->tp.bw.value_or(8000000);
+    key.gi = ad->tp.gi.value_or(GUARD_INTERVAL_AUTO);
+    key.tmode = ad->tp.tmode.value_or(TRANSMISSION_MODE_AUTO);
+    key.inv = ad->tp.inversion.value_or(INVERSION_AUTO);
     return key;
 }
 
 void tp_learn_tsis(adapter *ad, int tsid) {
-    if (!ad || tsid <= 0)
+    if (!ad || tsid < 0)
         return;
     STpTsisKey key = tp_key_for(ad);
     if (key.freq <= 0)
@@ -462,15 +478,17 @@ void tp_learn_tsis(adapter *ad, int tsid) {
     tp_tsids[key] = tsid;
 }
 
-int tp_current_tsis(adapter *ad) {
+std::optional<int> tp_current_tsis(adapter *ad) {
     if (!ad)
-        return 0;
+        return std::nullopt;
     STpTsisKey key = tp_key_for(ad);
     if (key.freq <= 0)
-        return 0;
+        return std::nullopt;
     std::lock_guard<SMutex> lock(tp_tsid_mutex);
     auto it = tp_tsids.find(key);
-    return it != tp_tsids.end() ? it->second : 0;
+    if (it == tp_tsids.end())
+        return std::nullopt;
+    return it->second;
 }
 
 int get_active_filters_for_pid(int master_filter, int aid, int pid, int flags) {
@@ -1859,7 +1877,7 @@ int pmt_add(int aid, int sid, int pmt_pid) {
     pmt->version = -1;
     pmt->state = PMT_STOPPED;
     pmt->ecm_stale = false;
-    pmt->transponder_id = 0;
+    pmt->transponder_id = -1;
     // PMT slots are reused: drop the previous key.
     pmt->cw.store(nullptr);
     pmt->opaque = NULL;
@@ -2665,7 +2683,8 @@ int process_pmt(int filter, unsigned char *b, int len, void *opaque) {
     if (pcr_pid > 0 && pcr_pid < 8191)
         pmt_add_stream_pid(pmt, pcr_pid, 0, false, false);
 
-    int tsid = ad->transponder_id;
+    // Without a processed PAT there is no TSID to stamp yet.
+    int tsid = ad->pat_processed ? ad->transponder_id : -1;
     {
         std::lock_guard<SMutex> lock(pmt->mutex);
         pmt->ecm_stale = false;
