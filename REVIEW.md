@@ -86,6 +86,11 @@ Review the changes on the current branch against `master`
   cache-based route taken before the table arrives (PAT) must be
   rechecked once the table is authoritative, and absence must retire
   cached stamps only after every section of the version arrived.
+- Keep dispatch filters open until the assembly completes: a
+  version-matching (REVERSE) filter narrowed after the first section
+  starves the remaining sections, and table membership must be
+  tracked by advertised identity so members parsed between
+  sections still resolve at completion.
 
 ## Convergence
 

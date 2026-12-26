@@ -5,6 +5,7 @@
 
 #include <array>
 #include <atomic>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <unordered_set>
@@ -191,7 +192,8 @@ struct struct_adapter {
                     // the buffer
     int pat_processed;
     // Current PAT version: seen sections plus the union of PMT ids.
-    std::unordered_set<int> pat_sec_seen, pat_seen_pids;
+    std::unordered_set<int> pat_sec_seen;
+    std::unordered_set<uint32_t> pat_seen_pids;
     int wait_new_stream, wait_transponder_id;
     int drop_buffer; // set by tune(), the DVR socket action empties the buffer
     int threshold;

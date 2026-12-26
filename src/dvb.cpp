@@ -2059,15 +2059,30 @@ int dvb_set_psi_filter(adapter *ad, int i_pid) {
     return fd;
 }
 
-int dvb_is_psi(adapter *ad, int pid) {
+#ifndef DISABLE_PMT
+// One cache lookup feeds both the route and the provisional mark,
+// so a concurrent teardown cannot split them across two lookups.
+static int dvb_is_psi_cached(adapter *ad, int pid, bool *via_cache) {
+    bool cached = false;
+    if (pid >= 32 && pid < 0x1FFF)
+        cached = pmt_is_cached_psi_pid(ad, pid);
+    if (via_cache)
+        *via_cache = cached;
     if (pid < 32)
         return 1;
-#ifndef DISABLE_PMT
     if (get_pid_filter(ad->id, pid) >= 0 || pmt_is_ecm_pid(ad, pid) ||
-        pmt_is_cached_psi_pid(ad, pid))
+        cached)
         return 1;
-#endif
     return 0;
+}
+#endif
+
+int dvb_is_psi(adapter *ad, int pid) {
+#ifndef DISABLE_PMT
+    return dvb_is_psi_cached(ad, pid, NULL);
+#else
+    return pid < 32;
+#endif
 }
 
 int dvb_set_psi_pes_filter(adapter *ad, int i_pid) {
@@ -2075,12 +2090,12 @@ int dvb_set_psi_pes_filter(adapter *ad, int i_pid) {
         ad->demux_pes_deferred && i_pid == ad->demux_pes_pid)
         return dvb_demux_set_pid(ad, i_pid);
 #ifndef DISABLE_PMT
-    // One cache lookup decides both the route and the provisional mark,
-    // so a concurrent teardown cannot split them across two lookups.
-    bool via_cache =
-        i_pid >= 32 && i_pid < 0x1FFF && pmt_is_cached_psi_pid(ad, i_pid);
+    bool via_cache = false;
+    int is_psi = dvb_is_psi_cached(ad, i_pid, &via_cache);
+#else
+    int is_psi = dvb_is_psi(ad, i_pid);
 #endif
-    if (dvb_is_psi(ad, i_pid)) {
+    if (is_psi) {
         int fd = dvb_set_psi_filter(ad, i_pid);
 #ifndef DISABLE_PMT
         if (fd >= 0 && via_cache) {

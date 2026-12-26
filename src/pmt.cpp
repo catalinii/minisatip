@@ -434,9 +434,8 @@ STpKey tp_key_of(adapter *ad) {
     return key;
 }
 
-// True while a revived PMT claiming this pid has not been re-parsed yet.
-// Only counts PMTs whose own pid is in the demux: without it the PMT
-// can never be reparsed, so waiting would defer reclassification forever.
+// True while a reparsable revived PMT claims this pid: only a PMT
+// whose own pid is in the demux can still be re-parsed.
 bool pmt_pid_pending_parse(adapter *ad, int pid) {
     if (!ad)
         return false;
@@ -2296,15 +2295,25 @@ void cat_filter_users(int aid, int delta) {
         ad->cat_users += delta;
 }
 
+// All sections 0..last of the tracked version have arrived.
+static bool pat_version_complete(adapter *ad, int last) {
+    int max_sec = -1;
+    for (int s : ad->pat_sec_seen)
+        max_sec = std::max(max_sec, s);
+    return max_sec == last && ad->pat_sec_seen.size() == (size_t)last + 1;
+}
+
 int process_pat(int filter, unsigned char *b, int len, void *opaque) {
     if (len < 12 || b[0] != 0 || !(b[5] & 1))
         return 0;
 
     int pat_len = 0, i, tid = 0, pid, sid, ver;
     int pat_section = b[6], pat_last_section = b[7];
+    if (pat_section > pat_last_section)
+        LOG_AND_RETURN(0, "PAT: section %d beyond last %d", pat_section,
+                       pat_last_section);
     adapter *ad = (adapter *)opaque;
     uint8_t new_filter[FILTER_SIZE], new_mask[FILTER_SIZE];
-    uint8_t seen_pmts[MAX_PMT];
     pat_len = len - 4; // remove crc
     tid = b[3] * 256 + b[4];
     ver = (b[5] & 0x3e) >> 1;
@@ -2324,12 +2333,12 @@ int process_pat(int filter, unsigned char *b, int len, void *opaque) {
                            ver);
         pat_new_version = false;
     } else {
-        // New transponder or version: restart section tracking.
+        // New transponder or version: restart section tracking and
+        // drop the previous version's authority until complete.
         ad->pat_sec_seen.clear();
         ad->pat_seen_pids.clear();
+        ad->pat_processed = 0;
     }
-
-    memset(seen_pmts, 0, sizeof(seen_pmts));
 
     if (ad->pat_processed && ad->transponder_id == tid && ad->pat_ver != ver) {
         LOG("PAT AD %d new version for transponder %d, version %d", ad->id,
@@ -2346,6 +2355,9 @@ int process_pat(int filter, unsigned char *b, int len, void *opaque) {
     ad->pat_ver = ver;
     ad->transponder_id = tid;
 
+    ad->pat_sec_seen.insert(pat_section);
+    // Narrow the PAT filter only once the version is complete: with
+    // REVERSE matching, narrowing now would reject later sections.
     memset(new_filter, 0, sizeof(new_filter));
     memset(new_mask, 0, sizeof(new_mask));
     new_filter[1] = b[3];
@@ -2354,8 +2366,13 @@ int process_pat(int filter, unsigned char *b, int len, void *opaque) {
     new_mask[2] = 0xFF;
     new_filter[3] = b[5];
     new_mask[3] = 0xFF;
-    set_filter_mask(filter, new_filter, new_mask);
-    set_filter_flags(filter, FILTER_PERMANENT | FILTER_REVERSE | FILTER_CRC);
+    // Narrow the PAT filter only once the version is complete: with
+    // REVERSE matching, narrowing now would reject later sections.
+    if (pat_version_complete(ad, pat_last_section)) {
+        set_filter_mask(filter, new_filter, new_mask);
+        set_filter_flags(filter,
+                         FILTER_PERMANENT | FILTER_REVERSE | FILTER_CRC);
+    }
     pat_len -= 9;
     b += 8;
     LOG("PAT Adapter %d, Transponder ID %d, version %d, len %d", ad->id, tid,
@@ -2374,10 +2391,10 @@ int process_pat(int filter, unsigned char *b, int len, void *opaque) {
         LOG("Adapter %d, PMT %d sid %d (%04X), pid %d", ad->id,
             existing_pmt ? existing_pmt->id : -1, sid, sid, pid);
 
-        if (existing_pmt)
-            seen_pmts[existing_pmt->id] = 1;
-
         if (sid > 0) {
+            // Track the advertised identity, not the pool slot: a PMT
+            // parsed between sections gets a slot the union predates.
+            ad->pat_seen_pids.insert(((uint32_t)sid << 13) | (uint32_t)pid);
             int pmt_id = -1;
             if (existing_pmt) {
                 pmt_id = existing_pmt->id;
@@ -2385,36 +2402,41 @@ int process_pat(int filter, unsigned char *b, int len, void *opaque) {
             }
             SPMT *pmt = get_pmt(pmt_id);
             if (!pmt || (pmt->filter == -1)) {
-                memset(new_filter, 0, sizeof(new_filter));
-                memset(new_mask, 0, sizeof(new_mask));
-                new_filter[1] = b[i];
-                new_mask[1] = 0xFF;
-                new_filter[2] = b[i + 1];
-                new_mask[2] = 0xFF;
-                int fid =
-                    add_filter_mask(ad->id, pid, (void *)process_pmt, pmt,
-                                    opts.pmt_scan && (existing_pmt == NULL)
-                                        ? FILTER_ADD_REMOVE | FILTER_CRC
-                                        : 0,
-                                    new_filter, new_mask);
+                // Reuse a pending filter for this PMT pid instead of
+                // chaining another one on every PAT replay.
+                int fid = -1;
+                for (SFilter *o : filters)
+                    if (o->adapter == ad->id && o->pid == pid &&
+                        o->callback == (filter_function)process_pmt) {
+                        fid = o->id;
+                        break;
+                    }
+                if (fid < 0) {
+                    memset(new_filter, 0, sizeof(new_filter));
+                    memset(new_mask, 0, sizeof(new_mask));
+                    new_filter[1] = b[i];
+                    new_mask[1] = 0xFF;
+                    new_filter[2] = b[i + 1];
+                    new_mask[2] = 0xFF;
+                    fid = add_filter_mask(
+                        ad->id, pid, (void *)process_pmt, pmt,
+                        opts.pmt_scan && (existing_pmt == NULL)
+                            ? FILTER_ADD_REMOVE | FILTER_CRC
+                            : 0,
+                        new_filter, new_mask);
+                } else
+                    set_filter_opaque(fid, pmt);
                 // A revived PMT keeps everything but its filter: hand the new
                 // one over now so it can start straight away.
                 if (pmt && fid >= 0)
                     pmt->filter = fid;
             }
-            if (pmt_id >= 0)
-                seen_pmts[pmt_id] = 1;
         }
     }
 
-    for (int j = 0; j < MAX_PMT; j++)
-        if (seen_pmts[j])
-            ad->pat_seen_pids.insert(j);
-    ad->pat_sec_seen.insert(pat_section);
     // Absence retires a stamp only once every section arrived: other
     // sections may still list the service on a multi-section PAT.
-    bool pat_complete =
-        ad->pat_sec_seen.size() == (size_t)pat_last_section + 1;
+    bool pat_complete = pat_version_complete(ad, pat_last_section);
     if (pat_complete) {
         // A PMT missing from the PAT is never stopped by election, so
         // retire its CA registration here (cached PMTs hold none).
@@ -2424,8 +2446,9 @@ int process_pat(int filter, unsigned char *b, int len, void *opaque) {
             cur_key = ad->applied_tp_key;
         }
         for (SPMT *pmt : pmts) {
-            bool seen =
-                ad->pat_seen_pids.find(pmt->id) != ad->pat_seen_pids.end();
+            uint32_t key =
+                ((uint32_t)pmt->sid << 13) | (uint32_t)pmt->pid;
+            bool seen = ad->pat_seen_pids.find(key) != ad->pat_seen_pids.end();
             if (pmt->adapter != ad->id || seen)
                 continue;
             // The PAT is authoritative on its transponder: lose the stamp.
@@ -2671,10 +2694,12 @@ int process_pmt(int filter, unsigned char *b, int len, void *opaque) {
     // rebuild below overwrites them in place as it goes.
     uint16_t saved_caids = pmt->caids;
     int saved_ca_id[MAX_CAID], saved_ca_pid[MAX_CAID];
+    std::vector<uint8_t> saved_ca_data[MAX_CAID];
     for (int k = 0; k < saved_caids; k++)
         if (pmt->ca[k]) {
             saved_ca_id[k] = pmt->ca[k]->id;
             saved_ca_pid[k] = pmt->ca[k]->pid;
+            saved_ca_data[k] = pmt->ca[k]->private_data;
         }
     reset_pmt_ca(pmt);
 
@@ -2772,6 +2797,7 @@ int process_pmt(int filter, unsigned char *b, int len, void *opaque) {
                 if (pmt->ca[k]) {
                     pmt->ca[k]->id = saved_ca_id[k];
                     pmt->ca[k]->pid = saved_ca_pid[k];
+                    pmt->ca[k]->private_data = saved_ca_data[k];
                 }
             pmt->caids = saved_caids;
             pmt->ecm_stale = true;

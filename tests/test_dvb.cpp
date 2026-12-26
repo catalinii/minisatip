@@ -52,6 +52,7 @@ extern void pmt_add_caid(SPMT *pmt, int caid, int capid, uint8_t *data,
 extern void clear_pmt_for_adapter(int aid);
 extern int process_pat(int filter, unsigned char *b, int len, void *opaque);
 extern int process_pmt(int filter, unsigned char *b, int len, void *opaque);
+extern int match_filter(SFilter *f, unsigned char *b);
 #endif
 using dvb_frontend_probe_fn = void (*)(int aid, adapter *ad,
                                        dvb_frontend &frontend);
@@ -1662,28 +1663,47 @@ int test_process_pat_multi_section() {
     int sec0_len = build_test_pat(pat, 11, 2, 102, 110);
     pat[6] = 0;
     pat[7] = 1;
+    ASSERT_EQUAL(match_filter(get_filter(ad.pat_filter), pat), 1,
+                 "section 0 passes the open PAT filter");
     ASSERT_EQUAL(process_pat(ad.pat_filter, pat, sec0_len, &ad), 0,
                  "PAT section 0 processed");
     ASSERT_EQUAL(ad.pat_processed, 0, "PAT not complete after section 0");
     ad.pat_processed = 0;
     ASSERT_EQUAL(dvb_is_psi(&ad, 122), 1, "stamp survives section 0");
 
+    // Parsing the new service before section 1 must not retire it at
+    // completion: the union tracks the advertised (sid, pid) pair.
+    ASSERT(mark_pid_add(0, ad.id, 110) == 0, "new PMT pid added");
+    int f110 = get_pid_filter(ad.id, 110);
+    ASSERT(f110 >= 0, "section 0 registered a PMT filter for 110");
+    uint8_t sec102[64];
+    int sec102_len = build_test_pmt(sec102, 102, 1, 200, 0, 0, 201);
+    ASSERT_EQUAL(process_pmt(f110, sec102, sec102_len, nullptr), 0,
+                 "new service PMT parsed");
+    SPMT *pmt102 = get_all_pmt_for_sid(ad.id, 102);
+    ASSERT(pmt102 != nullptr && pmt102->tp_key != STpKey{},
+           "new service PMT stamped");
+
     // The second section retires 100: now absence is authoritative.
     int sec1_len = build_test_pat(pat, 11, 2, 101, 108);
     pat[6] = 1;
     pat[7] = 1;
+    ASSERT_EQUAL(match_filter(get_filter(ad.pat_filter), pat), 1,
+                 "section 1 passes the still-open PAT filter");
     ASSERT_EQUAL(process_pat(ad.pat_filter, pat, sec1_len, &ad), 0,
                  "PAT section 1 processed");
     ASSERT_EQUAL(ad.pat_processed, 1, "PAT complete after section 1");
+    ASSERT(pmt102->state != PMT_CACHED && pmt102->tp_key != STpKey{},
+           "parsed service survives the completion sweep");
     ad.pat_processed = 0; // next tune, before its PAT
     ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0, "retired ECM pid is not PSI");
 
     del_filter(get_pid_filter(ad.id, 108));
-    del_filter(get_pid_filter(ad.id, 110));
     del_filter(ad.pat_filter);
     SPMT *pmt = get_all_pmt_for_sid(ad.id, 100);
     if (pmt)
         pmt_del(pmt->id);
+    pmt_del(pmt102->id);
     a[0] = saved;
     return 0;
 }

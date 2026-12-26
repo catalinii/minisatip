@@ -1059,8 +1059,9 @@ int update_pids(int aid) {
             if (p->fd > 0 && (get_pid_filter(aid, p->pid) >= 0 ||
                               pmt_is_ecm_pid(ad, p->pid)))
                 continue;
-            // A revived PMT may still confirm this pid on its re-parse.
-            if (pmt_pid_pending_parse(ad, p->pid))
+            // Only a pid with a usable filter waits for the re-parse;
+            // a filter-less pid must recover its demux filter first.
+            if (p->fd > 0 && pmt_pid_pending_parse(ad, p->pid))
                 continue;
             if (p->fd > 0 && ad->del_filters(ad, p->fd, p->pid)) {
                 LOG0("failed to remove cached PSI pid %d", p->pid);
@@ -1230,9 +1231,11 @@ int tune(int aid, int sid) {
         ad->is_t2mi = 0;
         ad->drop_buffer = 1; // read_dmx() flushes the existing buffer
         ad->rlen = 0;
-        // New PAT context first: the pid updates below must classify
-        // against the new transponder, not the previous one.
-        post_tune(ad);
+        // Fresh PAT context first (defaults stay in the post_tune
+        // below, after the other streams close without deleting them).
+#ifndef DISABLE_PMT
+        pmt_tune(ad);
+#endif
         if (ad->sid_cnt > 1) // the master changed the frequency
         {
             // close_stream() locks each stream, which comes before the
@@ -1251,6 +1254,7 @@ int tune(int aid, int sid) {
                 }
             }
         }
+        post_tune(ad);
     } else
         LOG("not tuning for sid %d (do_tune=%d, master_sid=%d)", sid,
             ad->do_tune, ad->master_sid);
