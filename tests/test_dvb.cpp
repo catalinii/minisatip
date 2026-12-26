@@ -1471,16 +1471,22 @@ int test_dvb_is_psi_cached_pmt_retired() {
 static int reclass_set_calls = 0;
 static int reclass_del_calls = 0;
 
+static int reclass_fail_next = 0;
+
 static int reclass_set_pid(adapter *ad, int pid) {
     reclass_set_calls++;
+    if (reclass_fail_next > 0) {
+        reclass_fail_next--;
+        return -1;
+    }
+    // Mimic dvb_set_psi_pes_filter: one lookup decides route and mark.
+    bool via_cache = pid >= 32 && pid < 0x1FFF &&
+                     pmt_is_cached_psi_pid(ad, pid);
     SPid *p = find_pid(ad->id, pid);
     if (p) {
         p->sock = dvb_is_psi(ad, pid) ? 7 : -1;
-        // Mimic dvb_set_psi_pes_filter recording a cache-only PSI route.
-        p->psi_cached = p->sock == 7 && pid >= 32 &&
-                        get_pid_filter(ad->id, pid) < 0 &&
-                        !pmt_is_ecm_pid(ad, pid) &&
-                        pmt_is_cached_psi_pid(ad, pid);
+        if (p->sock == 7 && via_cache)
+            p->psi_cached = true;
     }
     return 100 + pid;
 }
@@ -1532,9 +1538,8 @@ int test_update_pids_reclass_cached_psi() {
            "pid 122 opened as cached PSI");
 
     // The PAT revives the PMT, but until it re-parses the pid stays PSI.
-    pmt_add_active_pmt(&ad, pmt->id);
-    ad.pat_processed = 1;
-    ASSERT_EQUAL(update_pids(ad.id), 0, "PAT update_pids");
+    ASSERT_EQUAL(process_pat(ad.pat_filter, pat, pat_len, &ad), 0,
+                 "reviving PAT processed");
     ASSERT(reclass_del_calls == 0 && reclass_set_calls == 1 &&
                p->psi_cached && p->sock == 7,
            "pending PMT keeps the cached PSI route");
@@ -1554,6 +1559,255 @@ int test_update_pids_reclass_cached_psi() {
     ASSERT(p && p->flags == PID_STATE_ACTIVE && !p->psi_cached &&
                p->sock == -1,
            "pid 122 reopened as PES after retirement");
+
+    // A failed reopening keeps the pid without touching the count.
+    int counted = ad.active_pids;
+    p->psi_cached = true;
+    reclass_fail_next = 1;
+    ASSERT(update_pids(ad.id) != 0, "failed reopening reports error");
+    ASSERT(p->flags == PID_STATE_ACTIVE && p->fd == 0 && p->psi_cached,
+           "failed pid stays active without a filter");
+    ASSERT_EQUAL(ad.active_pids, counted, "active count kept on failure");
+    ASSERT_EQUAL(update_pids(ad.id), 0, "retry update_pids");
+    ASSERT(p->flags == PID_STATE_ACTIVE && !p->psi_cached && p->fd > 0,
+           "retry reopens the pid");
+    ASSERT_EQUAL(ad.active_pids, counted, "active count kept on retry");
+
+    del_filter(ad.pat_filter);
+    pmt_del(pmt->id);
+    a[0] = saved;
+    return 0;
+}
+
+int test_pmt_pid_pending_parse_needs_subscription() {
+    adapter *saved = a[0];
+    adapter ad{};
+    ad.id = 0;
+    ad.enabled = 1;
+    ad.type = ADAPTER_DVB;
+    a[0] = &ad;
+    ad.tp.freq = 11302000;
+    ad.tp.sys = SYS_DVBS2;
+    ad.tp.pol = 2;
+    ad.applied_tp_key = tp_key_of(&ad);
+
+    ad.pat_filter = add_filter(ad.id, 0, (void *)process_pat, &ad,
+                               FILTER_PERMANENT | FILTER_CRC);
+    uint8_t pat[32];
+    uint8_t sec[64];
+    int pat_len = build_test_pat(pat, 11, 1, 100, 107);
+    ASSERT_EQUAL(process_pat(ad.pat_filter, pat, pat_len, &ad), 0,
+                 "initial PAT processed");
+    int f1 = add_filter(ad.id, 107, (void *)process_pmt, nullptr, 0);
+    ASSERT(mark_pid_add(0, ad.id, 107) == 0, "PMT pid added");
+    int sec_len = build_test_pmt(sec, 100, 1, 200, 0x0650, 122, 200);
+    ASSERT_EQUAL(process_pmt(f1, sec, sec_len, nullptr), 0, "PMT parsed");
+    SPMT *pmt = get_all_pmt_for_sid(ad.id, 100);
+    ASSERT(pmt != nullptr, "PMT for sid 100 exists");
+    clear_pmt_for_adapter(ad.id);
+
+    // Revived without a filter or a subscribed PMT pid: no deferral.
+    SPid *pp = find_pid(ad.id, 107);
+    ASSERT(pp != nullptr, "PMT pid present");
+    ASSERT(pp->flags != PID_STATE_ACTIVE, "PMT pid not yet active");
+    pmt_add_active_pmt(&ad, pmt->id);
+    ASSERT(!pmt_pid_pending_parse(&ad, 122),
+           "revived PMT without filter does not defer");
+    int f2 = add_filter(ad.id, 107, (void *)process_pmt, pmt, 0);
+    pmt->filter = f2; // process_pat registers the filter on the PMT
+    ASSERT(!pmt_pid_pending_parse(&ad, 122),
+           "revived PMT without subscribed pid does not defer");
+
+    // Once the PMT pid is in the demux, the stale claim defers.
+    pp->flags = PID_STATE_ACTIVE;
+    ASSERT(pmt_pid_pending_parse(&ad, 107), "PMT pid itself is pending");
+    ASSERT(pmt_pid_pending_parse(&ad, 122), "stale ECM claim defers");
+    ASSERT(!pmt_pid_pending_parse(&ad, 999), "other pids do not defer");
+
+    del_filter(f2);
+    del_filter(ad.pat_filter);
+    pmt_del(pmt->id);
+    a[0] = saved;
+    return 0;
+}
+
+int test_process_pat_multi_section() {
+    adapter *saved = a[0];
+    adapter ad{};
+    ad.id = 0;
+    ad.enabled = 1;
+    ad.type = ADAPTER_DVB;
+    a[0] = &ad;
+    ad.tp.freq = 11302000;
+    ad.tp.sys = SYS_DVBS2;
+    ad.tp.pol = 2;
+    ad.applied_tp_key = tp_key_of(&ad);
+
+    ad.pat_filter = add_filter(ad.id, 0, (void *)process_pat, &ad,
+                               FILTER_PERMANENT | FILTER_CRC);
+    uint8_t pat[32];
+    uint8_t sec[64];
+    int pat_len = build_test_pat(pat, 11, 1, 100, 107);
+    ASSERT_EQUAL(process_pat(ad.pat_filter, pat, pat_len, &ad), 0,
+                 "initial PAT processed");
+    int f1 = add_filter(ad.id, 107, (void *)process_pmt, nullptr, 0);
+    ASSERT(mark_pid_add(0, ad.id, 107) == 0, "PMT pid added");
+    int sec_len = build_test_pmt(sec, 100, 1, 200, 0x0650, 122, 200);
+    ASSERT_EQUAL(process_pmt(f1, sec, sec_len, nullptr), 0, "PMT parsed");
+    clear_pmt_for_adapter(ad.id);
+    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 1, "cached ECM pid is PSI");
+
+    // First section of version 2 lists an unrelated service: the PAT
+    // is not complete, so the stamp must survive and stay trusted.
+    int sec0_len = build_test_pat(pat, 11, 2, 102, 110);
+    pat[6] = 0;
+    pat[7] = 1;
+    ASSERT_EQUAL(process_pat(ad.pat_filter, pat, sec0_len, &ad), 0,
+                 "PAT section 0 processed");
+    ASSERT_EQUAL(ad.pat_processed, 0, "PAT not complete after section 0");
+    ad.pat_processed = 0;
+    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 1, "stamp survives section 0");
+
+    // The second section retires 100: now absence is authoritative.
+    int sec1_len = build_test_pat(pat, 11, 2, 101, 108);
+    pat[6] = 1;
+    pat[7] = 1;
+    ASSERT_EQUAL(process_pat(ad.pat_filter, pat, sec1_len, &ad), 0,
+                 "PAT section 1 processed");
+    ASSERT_EQUAL(ad.pat_processed, 1, "PAT complete after section 1");
+    ad.pat_processed = 0; // next tune, before its PAT
+    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0, "retired ECM pid is not PSI");
+
+    del_filter(get_pid_filter(ad.id, 108));
+    del_filter(get_pid_filter(ad.id, 110));
+    del_filter(ad.pat_filter);
+    SPMT *pmt = get_all_pmt_for_sid(ad.id, 100);
+    if (pmt)
+        pmt_del(pmt->id);
+    a[0] = saved;
+    return 0;
+}
+
+int test_update_pids_pid0_reacquires_pat() {
+    adapter *saved = a[0];
+    adapter ad{};
+    ad.id = 0;
+    ad.enabled = 1;
+    ad.type = ADAPTER_DVB;
+    a[0] = &ad;
+    ad.tp.freq = 11302000;
+
+    ad.pat_filter = add_filter(ad.id, 0, (void *)process_pat, &ad,
+                               FILTER_PERMANENT | FILTER_CRC);
+    uint8_t pat[32];
+    int pat_len = build_test_pat(pat, 11, 1, 100, 107);
+    ASSERT_EQUAL(process_pat(ad.pat_filter, pat, pat_len, &ad), 0,
+                 "initial PAT processed");
+    ASSERT_EQUAL(ad.pat_processed, 1, "PAT authoritative");
+    ASSERT(get_filter(ad.pat_filter)->mask_len.load() != 0,
+           "PAT filter narrowed to the version");
+
+    // Reopening pid 0 resets the acquisition so the same PAT replays.
+    ASSERT(mark_pid_add(0, ad.id, 0) == 0, "pid 0 added");
+    ASSERT_EQUAL(update_pids(ad.id), 0, "pid 0 reopened");
+    ASSERT_EQUAL(ad.pat_processed, 0, "PAT authority reset");
+    ASSERT_EQUAL(get_filter(ad.pat_filter)->mask_len.load(), 0,
+                 "PAT filter mask reset");
+    ASSERT_EQUAL(process_pat(ad.pat_filter, pat, pat_len, &ad), 0,
+                 "same PAT reprocessed");
+    ASSERT_EQUAL(ad.pat_processed, 1, "PAT authoritative again");
+
+    del_filter(ad.pat_filter);
+    a[0] = saved;
+    return 0;
+}
+
+int test_process_pmt_rejects_short_ca_descriptor() {
+    adapter *saved = a[0];
+    adapter ad{};
+    ad.id = 0;
+    ad.enabled = 1;
+    ad.type = ADAPTER_DVB;
+    a[0] = &ad;
+    ad.tp.freq = 11302000;
+    ad.tp.sys = SYS_DVBS2;
+    ad.tp.pol = 2;
+    ad.applied_tp_key = tp_key_of(&ad);
+
+    ad.pat_filter = add_filter(ad.id, 0, (void *)process_pat, &ad,
+                               FILTER_PERMANENT | FILTER_CRC);
+    uint8_t pat[32];
+    uint8_t sec[128];
+    int pat_len = build_test_pat(pat, 11, 1, 100, 107);
+    ASSERT_EQUAL(process_pat(ad.pat_filter, pat, pat_len, &ad), 0,
+                 "initial PAT processed");
+    int f1 = add_filter(ad.id, 107, (void *)process_pmt, nullptr, 0);
+    ASSERT(mark_pid_add(0, ad.id, 107) == 0, "PMT pid added");
+    int sec_len = build_test_pmt(sec, 100, 1, 200, 0x0650, 122, 200);
+    // Declare a CA descriptor shorter than CAID plus CAPID.
+    sec[13] = 2;
+    ASSERT_EQUAL(process_pmt(f1, sec, sec_len, nullptr), 0,
+                 "short CA parse attempted");
+    SPMT *pmt = get_all_pmt_for_sid(ad.id, 100);
+    ASSERT(pmt != nullptr, "PMT for sid 100 exists");
+    clear_pmt_for_adapter(ad.id);
+    ad.pat_processed = 0;
+    ASSERT_EQUAL(dvb_is_psi(&ad, 107), 0, "short CA PMT pid is not PSI");
+    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0, "short CA ECM pid is not PSI");
+
+    del_filter(ad.pat_filter);
+    pmt_del(pmt->id);
+    a[0] = saved;
+    return 0;
+}
+
+int test_process_pmt_rejects_bad_data_es_descriptor() {
+    adapter *saved = a[0];
+    adapter ad{};
+    ad.id = 0;
+    ad.enabled = 1;
+    ad.type = ADAPTER_DVB;
+    a[0] = &ad;
+    ad.tp.freq = 11302000;
+    ad.tp.sys = SYS_DVBS2;
+    ad.tp.pol = 2;
+    ad.applied_tp_key = tp_key_of(&ad);
+
+    ad.pat_filter = add_filter(ad.id, 0, (void *)process_pat, &ad,
+                               FILTER_PERMANENT | FILTER_CRC);
+    uint8_t pat[32];
+    uint8_t sec[128];
+    int pat_len = build_test_pat(pat, 11, 1, 100, 107);
+    ASSERT_EQUAL(process_pat(ad.pat_filter, pat, pat_len, &ad), 0,
+                 "initial PAT processed");
+    int f1 = add_filter(ad.id, 107, (void *)process_pmt, nullptr, 0);
+    ASSERT(mark_pid_add(0, ad.id, 107) == 0, "PMT pid added");
+    int sec_len = build_test_pmt(sec, 100, 1, 200, 0x0650, 122, 200);
+    // Append a data stream whose nested descriptor overruns its loop.
+    int at = sec_len - 4;
+    sec[at++] = 0x05;
+    sec[at++] = 0xE1;
+    sec[at++] = 0x00;
+    sec[at++] = 0xF0;
+    sec[at++] = 0x06;
+    sec[at++] = 0x02;
+    sec[at++] = 0x0A;
+    sec[at++] = 0x00;
+    sec[at++] = 0x00;
+    sec[at++] = 0x00;
+    sec[at++] = 0x00;
+    int sl = ((sec[1] & 0x0F) << 8 | sec[2]) + 11;
+    sec[1] = static_cast<uint8_t>((sec[1] & 0xF0) | (sl >> 8));
+    sec[2] = static_cast<uint8_t>(sl & 0xFF);
+    sec_len += 11;
+    ASSERT_EQUAL(process_pmt(f1, sec, sec_len, nullptr), 0,
+                 "bad data ES parse attempted");
+    SPMT *pmt = get_all_pmt_for_sid(ad.id, 100);
+    ASSERT(pmt != nullptr, "PMT for sid 100 exists");
+    clear_pmt_for_adapter(ad.id);
+    ad.pat_processed = 0;
+    ASSERT_EQUAL(dvb_is_psi(&ad, 107), 0, "bad data ES PMT pid is not PSI");
+    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0, "bad data ES ECM pid is not PSI");
 
     del_filter(ad.pat_filter);
     pmt_del(pmt->id);
@@ -1775,6 +2029,16 @@ int main() {
               "test dvb_is_psi ignores PMTs retired by a newer PAT");
     TEST_FUNC(test_update_pids_reclass_cached_psi(),
               "test update_pids reopens cached PSI pids as PES after PAT");
+    TEST_FUNC(test_pmt_pid_pending_parse_needs_subscription(),
+              "test pending parse needs a subscribed PMT pid");
+    TEST_FUNC(test_process_pat_multi_section(),
+              "test PAT retires stamps only when all sections arrive");
+    TEST_FUNC(test_update_pids_pid0_reacquires_pat(),
+              "test reopening pid 0 re-acquires the PAT");
+    TEST_FUNC(test_process_pmt_rejects_short_ca_descriptor(),
+              "test short CA descriptor publishes no stamp");
+    TEST_FUNC(test_process_pmt_rejects_bad_data_es_descriptor(),
+              "test bad data ES descriptor publishes no stamp");
 #endif
     return 0;
 }

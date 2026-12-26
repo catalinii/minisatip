@@ -190,6 +190,8 @@ struct struct_adapter {
     int rlen, lbuf; // how many bytes are received in the TS buffer, length of
                     // the buffer
     int pat_processed;
+    // Current PAT version: seen sections plus the union of PMT ids.
+    std::unordered_set<int> pat_sec_seen, pat_seen_pids;
     int wait_new_stream, wait_transponder_id;
     int drop_buffer; // set by tune(), the DVR socket action empties the buffer
     int threshold;

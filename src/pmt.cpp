@@ -435,6 +435,8 @@ STpKey tp_key_of(adapter *ad) {
 }
 
 // True while a revived PMT claiming this pid has not been re-parsed yet.
+// Only counts PMTs whose own pid is in the demux: without it the PMT
+// can never be reparsed, so waiting would defer reclassification forever.
 bool pmt_pid_pending_parse(adapter *ad, int pid) {
     if (!ad)
         return false;
@@ -444,7 +446,10 @@ bool pmt_pid_pending_parse(adapter *ad, int pid) {
             continue;
         std::lock_guard<SMutex> lock(pmt->mutex);
         if (pmt->adapter != ad->id || pmt->state == PMT_CACHED ||
-            !pmt->ecm_stale)
+            !pmt->ecm_stale || pmt->filter < 0)
+            continue;
+        SPid *pp = find_pid(ad->id, pmt->pid);
+        if (!pp || pp->flags != PID_STATE_ACTIVE)
             continue;
         if (pmt->pid == pid)
             return true;
@@ -509,9 +514,17 @@ static int set_filter_flags_locked(SFilter *f, int flags) {
                 mark_pid_deleted(f->adapter, PID_STREAM_ID_UNDEFINED, f->pid,
                                  p);
                 update_pids(f->adapter);
-            } else
+            } else {
+                // Last software filter gone: recheck a provisional
+                // PSI route on the next adapter pass.
+                if (p && p->flags == PID_STATE_ACTIVE && p->psi_cached) {
+                    adapter *uad = get_adapter(f->adapter);
+                    if (uad)
+                        uad->update_pending = true;
+                }
                 LOGM("pid not found or pid in use by %d streams",
                      p ? static_cast<int>(p->sid.size()) : -1);
+            }
         }
     }
     return 0;
@@ -2029,6 +2042,8 @@ void clear_pmt_for_adapter(int aid) {
         ad->pat_processed = 0;
         ad->transponder_id = 0;
         ad->pat_ver = 0;
+        ad->pat_sec_seen.clear();
+        ad->pat_seen_pids.clear();
         memset(filter, 0, FILTER_SIZE);
         memset(mask, 0, FILTER_SIZE);
         set_filter_mask(ad->pat_filter, filter, mask);
@@ -2286,7 +2301,7 @@ int process_pat(int filter, unsigned char *b, int len, void *opaque) {
         return 0;
 
     int pat_len = 0, i, tid = 0, pid, sid, ver;
-    int pat_last_section = b[7];
+    int pat_section = b[6], pat_last_section = b[7];
     adapter *ad = (adapter *)opaque;
     uint8_t new_filter[FILTER_SIZE], new_mask[FILTER_SIZE];
     uint8_t seen_pmts[MAX_PMT];
@@ -2301,9 +2316,18 @@ int process_pat(int filter, unsigned char *b, int len, void *opaque) {
         LOG_AND_RETURN(0, "Adapter %d no longer enabled, not processing PAT",
                        ad->id);
 
-    if ((ad->transponder_id == tid) &&
-        (ad->pat_ver == ver)) // pat already processed
-        LOG_AND_RETURN(0, "PAT AD %d: tsid %d version %d", ad->id, tid, ver);
+    bool pat_new_version = true;
+    if (ad->transponder_id == tid && ad->pat_ver == ver) {
+        // Same version: only unseen sections carry new information.
+        if (ad->pat_sec_seen.count(pat_section))
+            LOG_AND_RETURN(0, "PAT AD %d: tsid %d version %d", ad->id, tid,
+                           ver);
+        pat_new_version = false;
+    } else {
+        // New transponder or version: restart section tracking.
+        ad->pat_sec_seen.clear();
+        ad->pat_seen_pids.clear();
+    }
 
     memset(seen_pmts, 0, sizeof(seen_pmts));
 
@@ -2338,7 +2362,9 @@ int process_pat(int filter, unsigned char *b, int len, void *opaque) {
         ad->pat_ver, pat_len);
     if (pat_len > 1500)
         return 0;
-    ad->active_pmts = 0;
+    // Continuation sections of the same version only add to the set.
+    if (pat_new_version)
+        ad->active_pmts = 0;
 
     for (i = 0; i < pat_len; i += 4) {
         SPMT *existing_pmt = NULL;
@@ -2381,19 +2407,31 @@ int process_pat(int filter, unsigned char *b, int len, void *opaque) {
         }
     }
 
-    // A PMT missing from the PAT is never stopped by the election, so
-    // retire its CA registration here (cached PMTs hold none).
-    STpKey cur_key;
-    {
-        std::lock_guard<SMutex> lock(ad->mutex);
-        cur_key = ad->applied_tp_key;
-    }
-    for (SPMT *pmt : pmts)
-        if (pmt->adapter == ad->id && seen_pmts[pmt->id] == 0) {
+    for (int j = 0; j < MAX_PMT; j++)
+        if (seen_pmts[j])
+            ad->pat_seen_pids.insert(j);
+    ad->pat_sec_seen.insert(pat_section);
+    // Absence retires a stamp only once every section arrived: other
+    // sections may still list the service on a multi-section PAT.
+    bool pat_complete =
+        ad->pat_sec_seen.size() == (size_t)pat_last_section + 1;
+    if (pat_complete) {
+        // A PMT missing from the PAT is never stopped by election, so
+        // retire its CA registration here (cached PMTs hold none).
+        STpKey cur_key;
+        {
+            std::lock_guard<SMutex> lock(ad->mutex);
+            cur_key = ad->applied_tp_key;
+        }
+        for (SPMT *pmt : pmts) {
+            bool seen =
+                ad->pat_seen_pids.find(pmt->id) != ad->pat_seen_pids.end();
+            if (pmt->adapter != ad->id || seen)
+                continue;
             // The PAT is authoritative on its transponder: lose the stamp.
             {
                 std::lock_guard<SMutex> lock(pmt->mutex);
-                if (pat_last_section == 0 && pmt->tp_key == cur_key)
+                if (pmt->tp_key == cur_key)
                     pmt->tp_key = {};
             }
             if (pmt->state == PMT_CACHED)
@@ -2408,8 +2446,8 @@ int process_pat(int filter, unsigned char *b, int len, void *opaque) {
             } else
                 cache_pmt_for_adapter(ad, pmt);
         }
-
-    ad->pat_processed = 1;
+        ad->pat_processed = 1;
+    }
     update_pids(ad->id);
     return 0;
 }
@@ -2499,6 +2537,9 @@ bool pmt_add_descriptors(SPMT *pmt, unsigned char *pi, int len) {
         pi_len = pi[i + 1];
         if (i + 2 + pi_len > len)
             return false;
+        // A CA descriptor carries at least CAID plus CAPID.
+        if (pi[i] == 0x09 && pi_len < 4)
+            return false;
 
         // Store all descriptors (skipping already existing)
         descriptor_t d = create_descriptor(pi + i);
@@ -2531,6 +2572,9 @@ bool pmt_add_stream_pid_descriptors(SPMT *pmt, SStreamPid &sp,
             return false;
         es_len = es[i + 1];
         if (i + 2 + es_len > len)
+            return false;
+        // A CA descriptor carries at least CAID plus CAPID.
+        if (es[i] == 0x09 && es_len < 4)
             return false;
 
         descriptor_t d = create_descriptor(es + i);
@@ -2623,6 +2667,15 @@ int process_pmt(int filter, unsigned char *b, int len, void *opaque) {
         old_registered = pmt->ca_registered_mask;
     else
         release_pmt_claims(ad, pmt);
+    // Snapshot the claims so a truncated parse can put them back: the
+    // rebuild below overwrites them in place as it goes.
+    uint16_t saved_caids = pmt->caids;
+    int saved_ca_id[MAX_CAID], saved_ca_pid[MAX_CAID];
+    for (int k = 0; k < saved_caids; k++)
+        if (pmt->ca[k]) {
+            saved_ca_id[k] = pmt->ca[k]->id;
+            saved_ca_pid[k] = pmt->ca[k]->pid;
+        }
     reset_pmt_ca(pmt);
 
     pmt_len = ((b[1] & 0xF) << 8) + b[2];
@@ -2686,11 +2739,13 @@ int process_pmt(int filter, unsigned char *b, int len, void *opaque) {
 
         if (!is_audio && !is_video) {
             // Not retained, but the loop bounds still gate the stamp.
-            for (int j = 0; j < es_len; j += pmt_b[i + 6 + j] + 2)
-                if (j + 2 > es_len || j + 2 + pmt_b[i + 6 + j] > es_len) {
+            for (int j = 0; j < es_len; j += pmt_b[i + 6 + j] + 2) {
+                if (j + 2 > es_len || j + 2 + pmt_b[i + 6 + j] > es_len ||
+                    (pmt_b[i + 5 + j] == 0x09 && pmt_b[i + 6 + j] < 4)) {
                     es_truncated = true;
                     break;
                 }
+            }
             continue;
         }
 
@@ -2710,9 +2765,21 @@ int process_pmt(int filter, unsigned char *b, int len, void *opaque) {
     }
     {
         std::lock_guard<SMutex> lock(pmt->mutex);
-        pmt->ecm_stale = false;
-        // A truncated ES loop leaves a partial PMT: publish no stamp.
-        pmt->tp_key = es_truncated ? STpKey{} : tp_key;
+        if (es_truncated) {
+            // Partial parse: keep the old claims pending and publish
+            // no stamp, so a complete same-version retry still parses.
+            for (int k = 0; k < saved_caids; k++)
+                if (pmt->ca[k]) {
+                    pmt->ca[k]->id = saved_ca_id[k];
+                    pmt->ca[k]->pid = saved_ca_pid[k];
+                }
+            pmt->caids = saved_caids;
+            pmt->ecm_stale = true;
+            pmt->tp_key = {};
+        } else {
+            pmt->ecm_stale = false;
+            pmt->tp_key = tp_key;
+        }
     }
     // Fresh ECM data can settle pids opened provisionally via the cache.
     ad->update_pending = true;

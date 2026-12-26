@@ -82,6 +82,10 @@ Review the changes on the current branch against `master`
   hardware constraints live in the driver source (single demod
   behind two frontends, `mfe_shared` EBUSY on second write-open);
   read it before assuming opens, switches, or closes are cheap.
+- Settle provisional routing against its authoritative table: a
+  cache-based route taken before the table arrives (PAT) must be
+  rechecked once the table is authoritative, and absence must retire
+  cached stamps only after every section of the version arrived.
 
 ## Convergence
 

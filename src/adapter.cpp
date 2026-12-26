@@ -1018,6 +1018,11 @@ int update_pids(int aid) {
                          ad->pids[i].pid);
                     rv = 1;
                 }
+            } else if (ad->pids[i].psi_cached) {
+                // Counted at open but left without a filter by a
+                // failed replacement: balance the active count here.
+                if (ad->active_pids > 0)
+                    ad->active_pids--;
             }
             ad->pids[i].fd = 0;
             ad->pids[i].filter = -1;
@@ -1050,9 +1055,9 @@ int update_pids(int aid) {
             SPid *p = &ad->pids[i];
             if (p->flags != PID_STATE_ACTIVE || !p->psi_cached)
                 continue;
-            // Still justified as PSI: keep tracking for a later change.
-            if (get_pid_filter(aid, p->pid) >= 0 ||
-                pmt_is_ecm_pid(ad, p->pid))
+            // Still justified with a working filter: keep tracking it.
+            if (p->fd > 0 && (get_pid_filter(aid, p->pid) >= 0 ||
+                              pmt_is_ecm_pid(ad, p->pid)))
                 continue;
             // A revived PMT may still confirm this pid on its re-parse.
             if (pmt_pid_pending_parse(ad, p->pid))
@@ -1064,7 +1069,8 @@ int update_pids(int aid) {
             }
             int nfd = ad->set_pid(ad, p->pid);
             if (nfd < 0) {
-                // Keep the pid and retry once the old fd is released.
+                // No working filter left: retry on the next update pass
+                // without touching the active count or the pid flags.
                 p->fd = 0;
                 ad->update_pending = true;
                 rv = 1;
@@ -1112,8 +1118,21 @@ int update_pids(int aid) {
                     ad->max_active_pids = ad->active_pids;
             }
             ad->pids[i].flags = PID_STATE_ACTIVE;
-            if (ad->pids[i].pid == 0)
+            if (ad->pids[i].pid == 0) {
                 ad->pat_processed = 0;
+                ad->pat_sec_seen.clear();
+                ad->pat_seen_pids.clear();
+#ifndef DISABLE_PMT
+                // A reopened PAT pid must re-acquire the PAT: reset
+                // the filter so the unchanged version is not skipped.
+                if (ad->pat_filter >= 0 && get_filter(ad->pat_filter)) {
+                    uint8_t f[FILTER_SIZE] = {}, m[FILTER_SIZE] = {};
+                    set_filter_mask(ad->pat_filter, f, m);
+                    set_filter_flags(ad->pat_filter,
+                                     FILTER_PERMANENT | FILTER_CRC);
+                }
+#endif
+            }
             ad->pids[i].packets = 0;
             ad->pids[i].packets2 = 0;
             ad->pids[i].cc = -1;
@@ -1211,6 +1230,9 @@ int tune(int aid, int sid) {
         ad->is_t2mi = 0;
         ad->drop_buffer = 1; // read_dmx() flushes the existing buffer
         ad->rlen = 0;
+        // New PAT context first: the pid updates below must classify
+        // against the new transponder, not the previous one.
+        post_tune(ad);
         if (ad->sid_cnt > 1) // the master changed the frequency
         {
             // close_stream() locks each stream, which comes before the
@@ -1229,7 +1251,6 @@ int tune(int aid, int sid) {
                 }
             }
         }
-        post_tune(ad);
     } else
         LOG("not tuning for sid %d (do_tune=%d, master_sid=%d)", sid,
             ad->do_tune, ad->master_sid);

@@ -2074,13 +2074,16 @@ int dvb_set_psi_pes_filter(adapter *ad, int i_pid) {
     if (opts.use_demux_device == USE_PES_FILTERS_AND_DEMUX &&
         ad->demux_pes_deferred && i_pid == ad->demux_pes_pid)
         return dvb_demux_set_pid(ad, i_pid);
+#ifndef DISABLE_PMT
+    // One cache lookup decides both the route and the provisional mark,
+    // so a concurrent teardown cannot split them across two lookups.
+    bool via_cache =
+        i_pid >= 32 && i_pid < 0x1FFF && pmt_is_cached_psi_pid(ad, i_pid);
+#endif
     if (dvb_is_psi(ad, i_pid)) {
         int fd = dvb_set_psi_filter(ad, i_pid);
 #ifndef DISABLE_PMT
-        // Record when the cache alone decided this PSI route.
-        if (fd >= 0 && i_pid >= 32 && get_pid_filter(ad->id, i_pid) < 0 &&
-            !pmt_is_ecm_pid(ad, i_pid) &&
-            pmt_is_cached_psi_pid(ad, i_pid)) {
+        if (fd >= 0 && via_cache) {
             SPid *p = find_pid(ad->id, i_pid);
             if (p)
                 p->psi_cached = true;
