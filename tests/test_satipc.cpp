@@ -21,6 +21,7 @@
 #include "adapter.h"
 #include "dvb.h"
 #include "minisatip.h"
+#include "pmt.h"
 #include "satipc.h"
 #include "utils.h"
 #include "utils/testing.h"
@@ -217,12 +218,75 @@ static int configured_tuners(bool emulating = false) {
     return count;
 }
 
+static adapter *satip_adapter(const char *host) {
+    for (int i = 0; i < MAX_ADAPTERS; ++i) {
+        auto *ad = get_adapter_slot(i);
+        if (ad && ad->type == ADAPTER_SATIP && satip[i] &&
+            !strcmp(satip[i]->sip, host))
+            return ad;
+    }
+    return nullptr;
+}
+
 static void add_servers(const char *servers) {
     std::string list = servers;
     char *saved = opts.satip_servers;
     opts.satip_servers = list.data();
     find_satip_adapter();
     opts.satip_servers = saved;
+}
+
+static bool lists_pid(const char *url, int pid) {
+    const char *eq = strchr(url, '=');
+    std::string list = std::string(",") + (eq ? eq + 1 : "") + ",";
+    return list.contains("," + std::to_string(pid) + ",");
+}
+
+// ~ in -s marks the server, -k alone does not reach a SAT>IP server. The
+// first PLAY lists the PSI pids, a CAT adds its EMM pid later.
+int test_satipc_emulating_server() {
+    char saved_emulate = opts.emulate_pids_all;
+    opts.emulate_pids_all = 1; // -k, adapter_alloc() copies it
+    add_servers("~dvbs2:5.6.7.8:554,5.6.7.9");
+    opts.emulate_pids_all = saved_emulate;
+    adapter *ad = satip_adapter("5.6.7.8");
+    adapter *plain = satip_adapter("5.6.7.9");
+    ASSERT(ad && plain, "the servers were not added");
+    ASSERT(ad->emulate_pids_all, "~ did not set the emulation");
+    ASSERT(!plain->emulate_pids_all, "-k reached a server without ~");
+
+    satipc *sip = satip[ad->id];
+    ad->enabled = 1;
+    sip->enabled = 1;
+    ASSERT_EQUAL(mark_pid_add(0, ad->id, 8192), 0, "could not add pids=all");
+    update_pids(ad->id);
+    char url[1000] = "";
+    satipc_get_pids(ad, sip, url, sizeof(url), 1); // the PLAY of a tune
+    ASSERT(!strncmp(url, "pids=", 5), "the PLAY has no pids=");
+    for (int pid : {0, 1, 16, 17, 18, 20, 21})
+        ASSERT(lists_pid(url, pid), "the PLAY misses a PSI pid");
+    ASSERT(!strstr(url, "all") && !strstr(url, "none"),
+           "the PLAY asked for pids=all or none");
+
+    // CAT version 1: CAID 0x0664 with EMM pid 1541 (no CRC check here)
+    uint8_t cat[] = {0x01, 0xb0, 0x0f, 0xff, 0xff, 0xc3, 0, 0, 0x09,
+                     4,    0x06, 0x64, 0xe6, 0x05, 0,    0, 0, 0};
+    process_cat(0, cat, sizeof(cat), ad);
+    url[0] = 0;
+    satipc_get_pids(ad, sip, url, sizeof(url), 0);
+    ASSERT(strcmp(url, "addpids=1541") == 0, "the EMM pid did not reach it");
+
+    mark_pids_deleted(ad->id, -1, NULL);
+    update_pids(ad->id);
+    release_cat_filter(ad);
+    ad->emm_pids.clear();
+    sip->ldp = 0; // the delpids of the cleanup above
+    ad->enabled = 0;
+    sip->enabled = 0;
+    char hosts[][8] = {"5.6.7.8", "5.6.7.9"};
+    for (char *host : hosts)
+        disable_satip_server(host, 554);
+    return 0;
 }
 
 int test_satip_getxml_data_parsing() {
@@ -612,6 +676,8 @@ int main() {
               "test get_s2_url forwards PLS code with GOLD mode");
     TEST_FUNC(test_get_s2_url_no_multistream(),
               "test get_s2_url omits multistream params when unset");
+    TEST_FUNC(test_satipc_emulating_server(),
+              "test a ~ server from -s gets the PSI and EMM pids");
     TEST_FUNC(test_satip_getxml_data_parsing(),
               "test satip_getxml_data parses satipcap delivery systems");
     TEST_FUNC(test_satip_getxml_keeps_emulation(),
