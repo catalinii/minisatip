@@ -2269,8 +2269,8 @@ int process_pat(int filter, unsigned char *b, int len, void *opaque) {
         LOG_AND_RETURN(0, "Adapter %d no longer enabled, not processing PAT",
                        ad->id);
 
-    if ((ad->transponder_id == tid) &&
-        (ad->pat_ver == ver)) // pat already processed
+    if (ad->pat_processed && ad->transponder_id == tid &&
+        ad->pat_ver == ver) // pat already processed
         LOG_AND_RETURN(0, "PAT AD %d: tsid %d version %d", ad->id, tid, ver);
 
     memset(seen_pmts, 0, sizeof(seen_pmts));

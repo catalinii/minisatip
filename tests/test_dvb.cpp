@@ -1533,6 +1533,53 @@ int test_dvb_is_psi_cached_tsid_zero() {
     a[0] = saved;
     return 0;
 }
+
+int test_process_pat_tsid_zero_version_zero() {
+    adapter *saved = a[0];
+    adapter ad{};
+    ad.id = 0;
+    ad.enabled = 1;
+    ad.type = ADAPTER_DVB;
+    ad.pids[0].pid = 300;
+    ad.pids[0].flags = PID_STATE_ACTIVE;
+    ad.pids[0].sid.insert(0);
+    a[0] = &ad;
+    ad.tp.freq = 11500000;
+    ad.tp.sys = SYS_DVBS2;
+    ad.tp.pol = 2;
+    ad.tp.sr = 22000000;
+    ad.tp.diseqc = 1;
+
+    ad.pat_filter = add_filter(ad.id, 0, (void *)process_pat, &ad,
+                               FILTER_PERMANENT | FILTER_CRC);
+    uint8_t pat[32];
+    uint8_t sec[64];
+    // TSID 0 and version 0 must not look like an already processed PAT.
+    int pat_len = build_test_pat(pat, 0, 0, 200, 300);
+    ASSERT_EQUAL(process_pat(ad.pat_filter, pat, pat_len, &ad), 0,
+                 "TSID 0 version 0 PAT processed");
+    ASSERT_EQUAL(ad.pat_processed, 1, "first TSID 0 PAT marked processed");
+
+    int f1 = add_filter(ad.id, 300, (void *)process_pmt, nullptr, 0);
+    int sec_len = build_test_pmt(sec, 200, 1, 400, 0x0650, 322, 400);
+    ASSERT_EQUAL(process_pmt(f1, sec, sec_len, nullptr), 0, "PMT parsed");
+    SPMT *pmt = get_all_pmt_for_sid(ad.id, 200);
+    ASSERT(pmt != nullptr && pmt->transponder_id == 0,
+           "PMT stamped with TSID 0 after version 0 PAT");
+
+    // The same PAT again is a duplicate and stays suppressed.
+    ASSERT_EQUAL(process_pat(ad.pat_filter, pat, pat_len, &ad), 0,
+                 "repeated TSID 0 version 0 PAT suppressed");
+    ASSERT_EQUAL(ad.pat_processed, 1, "PAT still marked processed");
+
+    clear_pmt_for_adapter(ad.id);
+    ASSERT_EQUAL(dvb_is_psi(&ad, 322), 1, "TSID 0 ECM pid is PSI pre-PAT");
+
+    del_filter(ad.pat_filter);
+    pmt_del(pmt->id);
+    a[0] = saved;
+    return 0;
+}
 #endif
 
 int main() {
@@ -1591,6 +1638,8 @@ int main() {
               "test dvb_is_psi uses cached PMT and ECM pids before PAT");
     TEST_FUNC(test_dvb_is_psi_cached_tsid_zero(),
               "test dvb_is_psi uses cached PMT and ECM pids for TSID 0");
+    TEST_FUNC(test_process_pat_tsid_zero_version_zero(),
+              "test first PAT with TSID 0 and version 0 is processed");
 #endif
     return 0;
 }
