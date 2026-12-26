@@ -1161,8 +1161,10 @@ int update_pids(int aid) {
                     q->fd = q_fd;
                 }
             }
-            if (del_rv)
+            if (del_rv) {
+                ad->update_pending = true;
                 continue;
+            }
             int new_fd = ad->set_pid(ad, p->pid);
             if (new_fd < 0) {
                 LOG0("failed to set PSI filter for pid %d on adapter %d",

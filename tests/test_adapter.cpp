@@ -557,19 +557,46 @@ int test_update_pids_psi_migration() {
     ad.active_pmts = 0;
     pmts.destroy_all();
 
-    // del_filters failure leaves active pid untouched and reports error.
+    // del_filters failure leaves active pid untouched and arms retry.
     ad.pids[0].flags = PID_STATE_ACTIVE;
     ad.pids[0].fd = 20;
     ad.pids[0].sock = -1;
     ad.pids[0].filter = 3;
     ad.active_pids = 1;
+    ad.update_pending = false;
     ad.del_filters = test_del_filters_fail;
     psi_set_calls = 0;
     ASSERT(update_pids(0) != 0,
            "del_filters failure during migration must error");
     ASSERT(psi_set_calls == 0 && ad.pids[0].flags == PID_STATE_ACTIVE &&
-               ad.pids[0].fd == 20 && ad.active_pids == 1,
-           "del_filters failure must not call set_pid or alter pid state");
+               ad.pids[0].fd == 20 && ad.active_pids == 1 &&
+               ad.update_pending.load(),
+           "del_filters failure must keep pid active and arm update_pending");
+
+    // Sibling del_filters failure during primary re-prime also arms retry.
+    ad.pids[0].flags = PID_STATE_ACTIVE;
+    ad.pids[0].pid = 116;
+    ad.pids[0].fd = ad.dvr;
+    ad.pids[0].sock = -1;
+    ad.pids[0].filter = 3;
+    ad.pids[1].flags = PID_STATE_ACTIVE;
+    ad.pids[1].pid = 2920;
+    ad.pids[1].fd = ad.dvr;
+    ad.pids[1].sock = -1;
+    ad.pids[1].filter = -1;
+    ad.active_pids = 2;
+    ad.demux_pes_pid = 116;
+    ad.active_demux_pids = 2;
+    ad.update_pending = false;
+    psi_set_calls = 0;
+    ASSERT(update_pids(0) != 0,
+           "sibling del_filters failure during re-prime must error");
+    ASSERT(psi_set_calls == 0 && ad.update_pending.load(),
+           "sibling del_filters failure must arm update_pending");
+    ad.demux_pes_pid = -1;
+    ad.active_demux_pids = 0;
+    ad.pids[1] = {};
+    ad.active_pids = 1;
 
     // Non-PES demux modes must not migrate active pids.
     ad.del_filters = test_psi_del_filters;
