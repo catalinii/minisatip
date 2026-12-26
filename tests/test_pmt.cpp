@@ -4568,6 +4568,28 @@ int test_process_pmt_migrates_active_ecm_pid() {
     ASSERT(vid && vid->fd == 12 && vid->sock == -1,
            "video pid must remain untouched on PES demux");
 
+    // Stranded PMT/filter pid on PES demux also migrates (even without CAIDs).
+    SPid *pmt_p = find_pid(ad.id, 116);
+    ASSERT(pmt_p != nullptr, "PMT pid should exist");
+    pmt_p->fd = 12;
+    pmt_p->sock = -1;
+    pmt_p->filter = fid;
+    int fta_len = build_pmt(sec, 4916, 16, 2920, 0, 0, types, spids, 1);
+    pmt_ecm_del_calls = 0;
+    pmt_ecm_set_calls = 0;
+    pmt_ecm_last_pid = -1;
+    ASSERT(process_pmt(fid, sec, fta_len, pmt) == 0,
+           "process_pmt should succeed for FTA PMT");
+    ASSERT(pmt_ecm_del_calls == 1 && pmt_ecm_set_calls == 1 &&
+               pmt_ecm_last_pid == 116,
+           "process_pmt must migrate stranded PES PMT/filter pid");
+    pmt_p = find_pid(ad.id, 116);
+    vid = find_pid(ad.id, 2920);
+    ASSERT(pmt_p && pmt_p->fd == 44 && pmt_p->sock == 9,
+           "PMT pid should now be on PSI filter");
+    ASSERT(vid && vid->fd == 12 && vid->sock == -1,
+           "video pid must remain untouched on PES demux");
+
     opts.use_demux_device = saved_demux;
     filters.destroy_all();
     pmts.destroy_all();

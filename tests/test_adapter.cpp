@@ -396,10 +396,15 @@ static int psi_set_next_fd = -1;
 static int psi_last_migrated_pid = -1;
 
 static int test_psi_del_filters(adapter *ad, int fd, int pid) {
-    (void)ad;
-    (void)fd;
     psi_last_migrated_pid = pid;
     psi_del_calls++;
+    if (fd == ad->dvr && ad->active_demux_pids > 0) {
+        if (pid == ad->demux_pes_pid && ad->active_demux_pids > 1)
+            return 0;
+        ad->active_demux_pids--;
+        if (pid == ad->demux_pes_pid || ad->active_demux_pids == 0)
+            ad->demux_pes_pid = -1;
+    }
     return 0;
 }
 
@@ -408,9 +413,16 @@ static int test_psi_set_pid(adapter *ad, int pid) {
     if (psi_set_next_fd < 0)
         return -1;
     SPid *p = find_pid(ad->id, pid);
-    if (p)
+    bool is_psi = p && (p->filter >= 0 || pmt_is_ecm_pid(ad, pid));
+    if (is_psi) {
         p->sock = 7;
-    return psi_set_next_fd;
+        return psi_set_next_fd;
+    }
+    if (ad->active_demux_pids++ == 0)
+        ad->demux_pes_pid = pid;
+    if (p)
+        p->sock = -1;
+    return ad->dvr;
 }
 
 int test_update_pids_psi_migration() {
@@ -479,41 +491,71 @@ int test_update_pids_psi_migration() {
     ASSERT(update_pids(0) == 0 && psi_del_calls == 1 && psi_set_calls == 1,
            "migrated ECM pid must not be migrated again");
 
-    // Primary demux pid with other active demux pids is skipped to avoid
-    // spinning on deferred removal.
+    // Primary demux ECM pid with sibling PES video pid re-primes the shared
+    // demux with the video pid as new primary and migrates the ECM pid.
     ad.demux_pes_pid = 123;
     ad.active_demux_pids = 2;
     ad.pids[1].fd = ad.dvr;
     ad.pids[1].sock = -1;
+    ad.pids[2].flags = PID_STATE_ACTIVE;
+    ad.pids[2].pid = 2920;
+    ad.pids[2].fd = ad.dvr;
+    ad.pids[2].sock = -1;
+    ad.pids[2].filter = -1;
+    ad.active_pids = 3;
     psi_del_calls = 0;
     psi_set_calls = 0;
+    psi_set_next_fd = 33;
     ASSERT(update_pids(0) == 0,
-           "deferred primary demux pid should be skipped cleanly");
-    ASSERT(psi_del_calls == 0 && psi_set_calls == 0,
-           "must not attempt to migrate deferred primary demux pid");
-    ad.demux_pes_pid = -1;
-    ad.active_demux_pids = 0;
-    ad.active_pmts = 0;
-    pmts.destroy_all();
+           "primary demux ECM pid with sibling should migrate via re-prime");
+    ASSERT(psi_del_calls == 2 && psi_set_calls == 2,
+           "re-prime should remove and restore sibling plus migrate primary");
+    ASSERT(ad.demux_pes_pid == 2920 && ad.active_demux_pids == 1,
+           "video sibling should become the new primary demux pid");
+    ASSERT(ad.pids[1].fd == 33 && ad.pids[1].sock == 7 &&
+               ad.pids[2].fd == ad.dvr && ad.pids[2].sock == -1,
+           "ECM pid should move to PSI while video stays on shared demux");
 
-    // set_pid failure resets pid to NEW so the next update_pids retries it.
-    ad.pids[1] = {};
-    ad.pids[0].flags = PID_STATE_ACTIVE;
-    ad.pids[0].fd = 20;
-    ad.pids[0].sock = -1;
-    ad.pids[0].filter = 3;
+    // Primary demux ECM pid as the sole demux pid migrates directly.
+    ad.pids[2] = {};
+    ad.active_pids = 2;
+    ad.demux_pes_pid = 123;
+    ad.active_demux_pids = 1;
+    ad.pids[1].fd = ad.dvr;
+    ad.pids[1].sock = -1;
+    psi_del_calls = 0;
+    psi_set_calls = 0;
+    psi_set_next_fd = 34;
+    ASSERT(update_pids(0) == 0,
+           "sole primary demux ECM pid should migrate directly");
+    ASSERT(psi_del_calls == 1 && psi_set_calls == 1 &&
+               ad.demux_pes_pid == -1 && ad.active_demux_pids == 0,
+           "sole primary migration should stop demux without sibling churn");
+    ASSERT(ad.pids[1].fd == 34 && ad.pids[1].sock == 7,
+           "sole primary ECM pid should be active on new PSI fd");
+    // set_pid failure resets pid to NEW and arms update_pending for retry.
+    ad.pids[0] = {};
+    ad.pids[1].flags = PID_STATE_ACTIVE;
+    ad.pids[1].pid = 123;
+    ad.pids[1].fd = 20;
+    ad.pids[1].sock = -1;
+    ad.pids[1].filter = -1;
     ad.active_pids = 1;
+    ad.update_pending = false;
     psi_set_next_fd = -1;
     ASSERT(update_pids(0) != 0, "set_pid failure during migration must error");
     ASSERT(ad.pids[0].flags == PID_STATE_NEW && ad.pids[0].fd == 0 &&
-               ad.active_pids == 0,
-           "failed migration must reset pid to NEW with fd=0 for retry");
+               ad.active_pids == 0 && ad.update_pending.load(),
+           "failed migration must reset pid to NEW and arm update_pending");
 
     psi_set_next_fd = 31;
-    ASSERT(update_pids(0) == 0, "retry via PID_STATE_NEW should succeed");
-    ASSERT(ad.pids[0].flags == PID_STATE_ACTIVE && ad.pids[0].fd == 31 &&
-               ad.pids[0].sock == 7 && ad.active_pids == 1,
-           "retried pid should become active on PSI filter");
+    run_pending_update(&ad);
+    ASSERT(!ad.update_pending.load() && ad.pids[0].flags == PID_STATE_ACTIVE &&
+               ad.pids[0].fd == 31 && ad.pids[0].sock == 7 &&
+               ad.active_pids == 1,
+           "pending retry should activate pid on PSI filter");
+    ad.active_pmts = 0;
+    pmts.destroy_all();
 
     // del_filters failure leaves active pid untouched and reports error.
     ad.pids[0].flags = PID_STATE_ACTIVE;

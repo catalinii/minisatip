@@ -2715,13 +2715,14 @@ int process_pmt(int filter, unsigned char *b, int len, void *opaque) {
     if (!pmt->state)
         set_filter_flags(filter, 0);
 
-    // Migrate any ECM PIDs already active on the PES demux to PSI filters.
+    // Migrate active PES PMT/ECM PIDs to PSI section filters.
     if (ad->type == ADAPTER_DVB &&
-        opts.use_demux_device >= USE_PES_FILTERS_AND_DVR && pmt->caids > 0) {
+        opts.use_demux_device >= USE_PES_FILTERS_AND_DVR) {
         for (i = 0; i < MAX_PIDS; i++) {
             SPid *ep = &ad->pids[i];
             if (ep->flags == PID_STATE_ACTIVE && ep->fd > 0 && ep->sock < 0 &&
-                pmt_is_ecm_pid(ad, ep->pid)) {
+                (ep->filter >= 0 ||
+                 (pmt->caids > 0 && pmt_is_ecm_pid(ad, ep->pid)))) {
                 update_pids(ad->id);
                 break;
             }
