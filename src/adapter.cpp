@@ -1092,6 +1092,48 @@ int update_pids(int aid) {
             ad->pids[i].dec_err = 0;
         }
 
+#ifndef DISABLE_PMT
+    // Migrate active PES/TS PIDs to a PSI section filter once a filter or
+    // active PMT ECM entry matches, avoiding Broadcom recpump stalls.
+    if (ad->type == ADAPTER_DVB &&
+        opts.use_demux_device >= USE_PES_FILTERS_AND_DVR && ad->del_filters &&
+        ad->set_pid) {
+        for (i = 0; i < MAX_PIDS; i++) {
+            SPid *p = &ad->pids[i];
+            if (p->flags != PID_STATE_ACTIVE || p->fd <= 0 || p->sock >= 0 ||
+                p->pid >= 8192)
+                continue;
+            if (p->filter < 0 && !pmt_is_ecm_pid(ad, p->pid))
+                continue;
+            // Skip a deferred primary demux PID so set_pid does not reclaim it.
+            if (opts.use_demux_device == USE_PES_FILTERS_AND_DEMUX &&
+                p->fd == ad->dvr && p->pid == ad->demux_pes_pid &&
+                ad->active_demux_pids > 1)
+                continue;
+            LOG("Migrating active PID %d on adapter %d to PSI section "
+                "filter (filter %d)",
+                p->pid, ad->id, p->filter);
+            if (ad->del_filters(ad, p->fd, p->pid)) {
+                LOG0("failed to remove pid %d during PSI migration", p->pid);
+                rv = 1;
+                continue;
+            }
+            int new_fd = ad->set_pid(ad, p->pid);
+            if (new_fd < 0) {
+                LOG0("failed to set PSI filter for pid %d on adapter %d",
+                     p->pid, ad->id);
+                p->fd = 0;
+                p->flags = PID_STATE_NEW;
+                if (ad->active_pids > 0)
+                    ad->active_pids--;
+                rv = 1;
+            } else {
+                p->fd = new_fd;
+            }
+        }
+    }
+#endif
+
     ad->pids_updates++;
     sort_pids(ad->id);
     ad->updating_pids = false;

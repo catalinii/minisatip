@@ -22,6 +22,9 @@
 #include "api/symbols.h"
 #include "api/variables.h"
 #include "minisatip.h"
+#ifndef DISABLE_PMT
+#include "pmt.h"
+#endif
 #include "socketworks.h"
 #include "stream.h"
 #include "utils.h"
@@ -385,6 +388,161 @@ int test_update_pids_max_pids_floor() {
         slot = nullptr;
     return 0;
 }
+
+#ifndef DISABLE_PMT
+static int psi_del_calls = 0;
+static int psi_set_calls = 0;
+static int psi_set_next_fd = -1;
+static int psi_last_migrated_pid = -1;
+
+static int test_psi_del_filters(adapter *ad, int fd, int pid) {
+    (void)ad;
+    (void)fd;
+    psi_last_migrated_pid = pid;
+    psi_del_calls++;
+    return 0;
+}
+
+static int test_psi_set_pid(adapter *ad, int pid) {
+    psi_set_calls++;
+    if (psi_set_next_fd < 0)
+        return -1;
+    SPid *p = find_pid(ad->id, pid);
+    if (p)
+        p->sock = 7;
+    return psi_set_next_fd;
+}
+
+int test_update_pids_psi_migration() {
+    for (auto &slot : a)
+        slot = nullptr;
+    pmts.destroy_all();
+    int saved_demux = opts.use_demux_device;
+    opts.use_demux_device = USE_PES_FILTERS_AND_DEMUX;
+
+    // Active PES/TS pid with internal filter migrates once and stays active.
+    adapter ad = {};
+    a[0] = &ad;
+    ad.id = 0;
+    ad.enabled = 1;
+    ad.type = ADAPTER_DVB;
+    ad.dvr = 20;
+    ad.active_pids = 1;
+    ad.del_filters = test_psi_del_filters;
+    ad.set_pid = test_psi_set_pid;
+    ad.pids[0].flags = PID_STATE_ACTIVE;
+    ad.pids[0].pid = 116;
+    ad.pids[0].fd = 20;
+    ad.pids[0].sock = -1;
+    ad.pids[0].filter = 3;
+
+    psi_del_calls = 0;
+    psi_set_calls = 0;
+    psi_set_next_fd = 30;
+    ASSERT(update_pids(0) == 0, "PSI migration should succeed");
+    ASSERT(psi_del_calls == 1 && psi_set_calls == 1,
+           "migration should remove old filter and set new PSI filter");
+    ASSERT(ad.pids[0].fd == 30 && ad.pids[0].sock == 7 &&
+               ad.pids[0].flags == PID_STATE_ACTIVE && ad.active_pids == 1,
+           "migrated pid should be active on new PSI fd");
+
+    // Already-migrated pid (sock >= 0) must not be migrated again.
+    ASSERT(update_pids(0) == 0, "second update_pids should be a no-op");
+    ASSERT(psi_del_calls == 1 && psi_set_calls == 1,
+           "migration must be idempotent once sock >= 0");
+
+    // Active PES/TS ECM pid (filter == -1) migrates once active PMT lists it.
+    int pmt_id = pmt_add(0, 4916, 116);
+    ASSERT(pmt_id >= 0, "pmt_add should succeed");
+    SPMT *pmt = get_pmt(pmt_id);
+    ASSERT(pmt != nullptr, "get_pmt should return created PMT");
+    pmt_add_caid(pmt, 0x0650, 123, nullptr, 0);
+    ad.active_pmt[0] = pmt_id;
+    ad.active_pmts = 1;
+    ad.pids[1].flags = PID_STATE_ACTIVE;
+    ad.pids[1].pid = 123;
+    ad.pids[1].fd = 20;
+    ad.pids[1].sock = -1;
+    ad.pids[1].filter = -1;
+    ad.active_pids = 2;
+
+    psi_del_calls = 0;
+    psi_set_calls = 0;
+    psi_set_next_fd = 32;
+    ASSERT(update_pids(0) == 0, "ECM PSI migration should succeed");
+    ASSERT(psi_del_calls == 1 && psi_set_calls == 1 &&
+               psi_last_migrated_pid == 123,
+           "active ECM pid should migrate to PSI section filter");
+    ASSERT(ad.pids[1].fd == 32 && ad.pids[1].sock == 7 &&
+               ad.pids[1].flags == PID_STATE_ACTIVE && ad.active_pids == 2,
+           "migrated ECM pid should be active on new PSI fd");
+    ASSERT(update_pids(0) == 0 && psi_del_calls == 1 && psi_set_calls == 1,
+           "migrated ECM pid must not be migrated again");
+
+    // Primary demux pid with other active demux pids is skipped to avoid
+    // spinning on deferred removal.
+    ad.demux_pes_pid = 123;
+    ad.active_demux_pids = 2;
+    ad.pids[1].fd = ad.dvr;
+    ad.pids[1].sock = -1;
+    psi_del_calls = 0;
+    psi_set_calls = 0;
+    ASSERT(update_pids(0) == 0,
+           "deferred primary demux pid should be skipped cleanly");
+    ASSERT(psi_del_calls == 0 && psi_set_calls == 0,
+           "must not attempt to migrate deferred primary demux pid");
+    ad.demux_pes_pid = -1;
+    ad.active_demux_pids = 0;
+    ad.active_pmts = 0;
+    pmts.destroy_all();
+
+    // set_pid failure resets pid to NEW so the next update_pids retries it.
+    ad.pids[1] = {};
+    ad.pids[0].flags = PID_STATE_ACTIVE;
+    ad.pids[0].fd = 20;
+    ad.pids[0].sock = -1;
+    ad.pids[0].filter = 3;
+    ad.active_pids = 1;
+    psi_set_next_fd = -1;
+    ASSERT(update_pids(0) != 0, "set_pid failure during migration must error");
+    ASSERT(ad.pids[0].flags == PID_STATE_NEW && ad.pids[0].fd == 0 &&
+               ad.active_pids == 0,
+           "failed migration must reset pid to NEW with fd=0 for retry");
+
+    psi_set_next_fd = 31;
+    ASSERT(update_pids(0) == 0, "retry via PID_STATE_NEW should succeed");
+    ASSERT(ad.pids[0].flags == PID_STATE_ACTIVE && ad.pids[0].fd == 31 &&
+               ad.pids[0].sock == 7 && ad.active_pids == 1,
+           "retried pid should become active on PSI filter");
+
+    // del_filters failure leaves active pid untouched and reports error.
+    ad.pids[0].flags = PID_STATE_ACTIVE;
+    ad.pids[0].fd = 20;
+    ad.pids[0].sock = -1;
+    ad.pids[0].filter = 3;
+    ad.active_pids = 1;
+    ad.del_filters = test_del_filters_fail;
+    psi_set_calls = 0;
+    ASSERT(update_pids(0) != 0,
+           "del_filters failure during migration must error");
+    ASSERT(psi_set_calls == 0 && ad.pids[0].flags == PID_STATE_ACTIVE &&
+               ad.pids[0].fd == 20 && ad.active_pids == 1,
+           "del_filters failure must not call set_pid or alter pid state");
+
+    // Non-PES demux modes must not migrate active pids.
+    ad.del_filters = test_psi_del_filters;
+    opts.use_demux_device = USE_DVR;
+    psi_del_calls = 0;
+    psi_set_calls = 0;
+    ASSERT(update_pids(0) == 0 && psi_del_calls == 0 && psi_set_calls == 0,
+           "USE_DVR mode must not trigger PSI migration");
+
+    opts.use_demux_device = saved_demux;
+    for (auto &slot : a)
+        slot = nullptr;
+    return 0;
+}
+#endif
 
 #ifndef DISABLE_LINUXDVB
 int dvb_demux_shared_pid_count(adapter *a);
@@ -1023,6 +1181,10 @@ int main() {
               "test max_pids floor and error below the minimum pid count");
     TEST_FUNC(test_update_pids_del_filters_error(),
               "test removal error is always reported");
+#ifndef DISABLE_PMT
+    TEST_FUNC(test_update_pids_psi_migration(),
+              "test active pid migration to PSI section filter");
+#endif
 #ifndef DISABLE_LINUXDVB
     TEST_FUNC(test_dvb_demux_shared_pid_count(),
               "test shared demux fd pid count");

@@ -4476,6 +4476,106 @@ int test_late_cw_counters() {
     return 0;
 }
 
+static int pmt_ecm_del_calls = 0;
+static int pmt_ecm_set_calls = 0;
+static int pmt_ecm_last_pid = -1;
+
+static int test_pmt_ecm_del_filters(adapter *ad, int fd, int pid) {
+    (void)ad;
+    (void)fd;
+    pmt_ecm_last_pid = pid;
+    pmt_ecm_del_calls++;
+    return 0;
+}
+
+static int test_pmt_ecm_set_pid(adapter *ad, int pid) {
+    pmt_ecm_set_calls++;
+    SPid *p = find_pid(ad->id, pid);
+    if (p)
+        p->sock = 9;
+    return 44;
+}
+
+// Parsing a PMT migrates an already-active PES ECM pid to a PSI section filter.
+int test_process_pmt_migrates_active_ecm_pid() {
+    for (auto &slot : a)
+        slot = nullptr;
+    pmts.destroy_all();
+    filters.destroy_all();
+    int saved_demux = opts.use_demux_device;
+    opts.use_demux_device = USE_PES_FILTERS_AND_DEMUX;
+
+    adapter ad = {};
+    a[0] = &ad;
+    ad.id = 0;
+    ad.enabled = 1;
+    ad.type = ADAPTER_DVB;
+    ad.dvr = 12;
+    ad.del_filters = test_pmt_ecm_del_filters;
+    ad.set_pid = test_pmt_ecm_set_pid;
+
+    // Client subscribed to PMT (on PSI), video (on PES), and ECM (on PES).
+    ad.pids[0].flags = PID_STATE_ACTIVE;
+    ad.pids[0].pid = 116;
+    ad.pids[0].fd = 43;
+    ad.pids[0].sock = 40;
+    ad.pids[0].filter = -1;
+    ad.pids[0].sid.insert(1);
+    ad.pids[1].flags = PID_STATE_ACTIVE;
+    ad.pids[1].pid = 2920;
+    ad.pids[1].fd = 12;
+    ad.pids[1].sock = -1;
+    ad.pids[1].filter = -1;
+    ad.pids[1].sid.insert(1);
+    ad.pids[2].flags = PID_STATE_ACTIVE;
+    ad.pids[2].pid = 123;
+    ad.pids[2].fd = 12;
+    ad.pids[2].sock = -1;
+    ad.pids[2].filter = -1;
+    ad.pids[2].sid.insert(1);
+    ad.active_pids = 3;
+
+    int fid = add_filter(ad.id, 116, reinterpret_cast<void *>(process_pmt),
+                         nullptr, FILTER_CRC);
+    ASSERT(fid >= 0, "add_filter should succeed");
+
+    // Simulate a revived cached PMT (same version, ecm_stale == true).
+    int pmt_id = pmt_add(ad.id, 4916, 116);
+    ASSERT(pmt_id >= 0, "pmt_add should succeed");
+    SPMT *pmt = get_pmt(pmt_id);
+    pmt->version = 15;
+    pmt->state = PMT_CACHED;
+    pmt->ecm_stale = true;
+    set_filter_opaque(fid, pmt);
+
+    uint8_t sec[128];
+    int types[] = {27};
+    int spids[] = {2920};
+    int len = build_pmt(sec, 4916, 15, 2920, 0x0650, 123, types, spids, 1);
+
+    pmt_ecm_del_calls = 0;
+    pmt_ecm_set_calls = 0;
+    pmt_ecm_last_pid = -1;
+    ASSERT(process_pmt(fid, sec, len, pmt) == 0,
+           "process_pmt should succeed for revived cached PMT");
+    ASSERT(pmt_ecm_del_calls == 1 && pmt_ecm_set_calls == 1 &&
+               pmt_ecm_last_pid == 123,
+           "process_pmt must migrate active PES ECM pid immediately");
+    SPid *ecm = find_pid(ad.id, 123);
+    SPid *vid = find_pid(ad.id, 2920);
+    ASSERT(ecm && ecm->fd == 44 && ecm->sock == 9,
+           "ECM pid should now be on PSI filter");
+    ASSERT(vid && vid->fd == 12 && vid->sock == -1,
+           "video pid must remain untouched on PES demux");
+
+    opts.use_demux_device = saved_demux;
+    filters.destroy_all();
+    pmts.destroy_all();
+    for (auto &slot : a)
+        slot = nullptr;
+    return 0;
+}
+
 int main() {
     opts.log = 255;
     opts.debug = 255;
@@ -4607,6 +4707,8 @@ int main() {
               "testing concurrent filter add and delete")
     TEST_FUNC(test_late_cw_counters(),
               "testing late CW undecrypted packet counters")
+    TEST_FUNC(test_process_pmt_migrates_active_ecm_pid(),
+              "testing process_pmt migrates active PES ECM pid to PSI")
     fflush(stdout);
     pmts.destroy_all();
     filters.destroy_all();
