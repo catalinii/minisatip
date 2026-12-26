@@ -1379,6 +1379,30 @@ bool fe_pin_matches_adapter(int aid, const transponder *tp) {
     return mapped < 0 || mapped >= MAX_ADAPTERS || mapped == aid;
 }
 
+// Field-by-field transponder difference; diseqc is the resolved
+// source for tp, already absolute in stored adapter parameters.
+static int transponder_fields_differ(transponder *tp, transponder *old,
+                                     std::optional<int> src) {
+    auto tp_sys = tp->sys.value_or(SYS_UNDEFINED);
+    auto old_sys = old->sys.value_or(SYS_UNDEFINED);
+    if ((abs(tp->freq.value_or(0) - old->freq.value_or(0)) > 1000) ||
+        tp->plp_isi != old->plp_isi || src != old->diseqc ||
+        (tp_sys != SYS_UNDEFINED && tp_sys != old_sys) ||
+        (tp->pol.value_or(0) > 0 && tp->pol != old->pol) ||
+        (tp->sr.value_or(0) > 1000 && old->sr.value_or(0) > 1000 &&
+         tp->sr != old->sr) ||
+        (tp->mtype.value_or(QAM_AUTO) != 6 &&
+         old->mtype.value_or(QAM_AUTO) != 6 && tp->mtype != old->mtype))
+        return 1;
+    return 0;
+}
+
+int compare_transponders(transponder *tp, transponder *old) {
+    if (!tp || !old)
+        return 1;
+    return transponder_fields_differ(tp, old, tp->diseqc);
+}
+
 int compare_tunning_parameters(int aid, transponder *tp) {
     adapter *ad = get_adapter(aid);
     if (!ad)
@@ -1396,20 +1420,9 @@ int compare_tunning_parameters(int aid, transponder *tp) {
          ad->tp.freq.value_or(0), ad->tp.plp_isi.value_or(-1),
          ad->tp.diseqc.value_or(0), ad->tp.pol.value_or(0),
          ad->tp.sr.value_or(0), ad->tp.mtype.value_or(QAM_AUTO), ad_sys);
-    if ((abs(tp->freq.value_or(0) - ad->tp.freq.value_or(0)) > 1000) ||
-        tp->plp_isi != ad->tp.plp_isi ||
-        get_absolute_source_for_adapter(aid, tp->diseqc.value_or(0), tp_sys) !=
-            ad->tp.diseqc ||
-        (tp_sys != SYS_UNDEFINED && tp_sys != ad_sys) ||
-        (tp->pol.value_or(0) > 0 && tp->pol != ad->tp.pol) ||
-        (tp->sr.value_or(0) > 1000 && ad->tp.sr.value_or(0) > 1000 &&
-         tp->sr != ad->tp.sr) ||
-        (tp->mtype.value_or(QAM_AUTO) != 6 &&
-         ad->tp.mtype.value_or(QAM_AUTO) != 6 && tp->mtype != ad->tp.mtype))
-
-        return 1;
-
-    return 0;
+    return transponder_fields_differ(
+        tp, &ad->tp,
+        get_absolute_source_for_adapter(aid, tp->diseqc.value_or(0), tp_sys));
 }
 
 int sync_pids(int sid, int aid, transponder *tp) {

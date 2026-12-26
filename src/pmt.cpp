@@ -33,9 +33,11 @@
 #include "utils/ticks.h"
 
 #include <algorithm>
+#include <functional>
 #include <iterator>
 #include <ranges>
 #include <span>
+#include <unordered_map>
 
 #include <arpa/inet.h>
 #include <ctype.h>
@@ -396,6 +398,55 @@ bool pmt_is_ecm_pid(adapter *ad, int pid) {
                 return true;
     }
     return false;
+}
+
+// Last TSID the PAT advertised for one adapter's tuning; entries
+// are matched with the compare_transponders() retune logic.
+struct STpTsis {
+    int aid = -1;
+    transponder tp;
+    int tsid = 0;
+};
+
+static std::vector<STpTsis> tp_tsids;
+static SMutex tp_tsid_mutex;
+
+static bool tp_snapshot(adapter *ad, transponder &snap) {
+    std::lock_guard<SMutex> lock(ad->mutex);
+    if (ad->tp.freq.value_or(0) <= 0)
+        return false;
+    snap = ad->tp;
+    snap.pids.clear();
+    return true;
+}
+
+void tp_learn_tsis(adapter *ad, int tsid) {
+    if (!ad || tsid < 0)
+        return;
+    transponder snap;
+    if (!tp_snapshot(ad, snap))
+        return;
+    std::lock_guard<SMutex> lock(tp_tsid_mutex);
+    for (auto &e : tp_tsids)
+        if (e.aid == ad->id && !compare_transponders(&e.tp, &snap)) {
+            e.tp = snap;
+            e.tsid = tsid;
+            return;
+        }
+    tp_tsids.push_back({ad->id, snap, tsid});
+}
+
+std::optional<int> tp_current_tsis(adapter *ad) {
+    if (!ad)
+        return std::nullopt;
+    transponder snap;
+    if (!tp_snapshot(ad, snap))
+        return std::nullopt;
+    std::lock_guard<SMutex> lock(tp_tsid_mutex);
+    for (auto &e : tp_tsids)
+        if (e.aid == ad->id && !compare_transponders(&e.tp, &snap))
+            return e.tsid;
+    return std::nullopt;
 }
 
 int get_active_filters_for_pid(int master_filter, int aid, int pid, int flags) {
@@ -1784,6 +1835,7 @@ int pmt_add(int aid, int sid, int pmt_pid) {
     pmt->version = -1;
     pmt->state = PMT_STOPPED;
     pmt->ecm_stale = false;
+    pmt->transponder_id = -1;
     // PMT slots are reused: drop the previous key.
     pmt->cw.store(nullptr);
     pmt->opaque = NULL;
@@ -2237,6 +2289,8 @@ int process_pat(int filter, unsigned char *b, int len, void *opaque) {
 
     ad->pat_ver = ver;
     ad->transponder_id = tid;
+    // Remember which TSID this tuning delivers for later pre-PAT use.
+    tp_learn_tsis(ad, tid);
 
     memset(new_filter, 0, sizeof(new_filter));
     memset(new_mask, 0, sizeof(new_mask));
@@ -2587,9 +2641,12 @@ int process_pmt(int filter, unsigned char *b, int len, void *opaque) {
     if (pcr_pid > 0 && pcr_pid < 8191)
         pmt_add_stream_pid(pmt, pcr_pid, 0, false, false);
 
+    // Without a processed PAT there is no TSID to stamp yet.
+    int tsid = ad->pat_processed ? ad->transponder_id : -1;
     {
         std::lock_guard<SMutex> lock(pmt->mutex);
         pmt->ecm_stale = false;
+        pmt->transponder_id = tsid;
     }
 
     if (was_running) {
