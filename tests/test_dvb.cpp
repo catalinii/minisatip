@@ -1451,13 +1451,14 @@ int test_dvb_is_psi_cached_tsid() {
     ASSERT_EQUAL(dvb_is_psi(&ad, 122), 1, "cached ECM pid is PSI pre-PAT");
     ASSERT_EQUAL(dvb_is_psi(&ad, 200), 0, "cached stream pid is not PSI");
 
-    // Unset fields normalize to the tuner defaults: explicit auto matches.
-    ad.tp.fec = FEC_AUTO;
-    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 1, "explicit auto FEC is PSI");
-    // A different frontend field is a different identity: no match.
-    ad.tp.fec = FEC_1_2;
-    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0, "different FEC ECM is not PSI");
-    ad.tp.fec = std::nullopt;
+    // compare_transponders() tolerance: 500 kHz away is the same mux.
+    ad.tp.freq = 11302500;
+    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 1, "freq within tolerance is PSI");
+    // A different symbol rate is a different transponder: no match.
+    ad.tp.sr = 27500000;
+    ASSERT_EQUAL(dvb_is_psi(&ad, 122), 0, "different SR ECM is not PSI");
+    ad.tp.freq = 11302000;
+    ad.tp.sr = 22000000;
 
     // Same tuning on another adapter learned no TSID: no match.
     adapter other{};

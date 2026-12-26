@@ -400,95 +400,53 @@ bool pmt_is_ecm_pid(adapter *ad, int pid) {
     return false;
 }
 
-// Tuning arguments keying the last TSID the PAT advertised for
-// them, normalized to the defaults dvb_tune() applies when unset.
-struct STpTsisKey {
-    int aid = -1, freq = 0, sys = 0, mtype = 0, pol = 0, sr = 0;
-    int diseqc = 0, plp = -1, ds = -1, code = -1, mode = -1;
-    int fec = 0, ro = 0, plts = 0, bw = 0, gi = 0, tmode = 0, inv = 0;
-    bool operator==(const STpTsisKey &) const = default;
+// Last TSID the PAT advertised for one adapter's tuning; entries
+// are matched with the compare_transponders() retune logic.
+struct STpTsis {
+    int aid = -1;
+    transponder tp;
+    int tsid = 0;
 };
 
-struct STpTsisHash {
-    size_t operator()(const STpTsisKey &k) const {
-        size_t h = 0;
-        auto mix = [&h](int v) {
-            h ^= std::hash<int>{}(v) + 0x9E3779B9 + (h << 6) + (h >> 2);
-        };
-        mix(k.aid);
-        mix(k.freq);
-        mix(k.sys);
-        mix(k.mtype);
-        mix(k.pol);
-        mix(k.sr);
-        mix(k.diseqc);
-        mix(k.plp);
-        mix(k.ds);
-        mix(k.code);
-        mix(k.mode);
-        mix(k.fec);
-        mix(k.ro);
-        mix(k.plts);
-        mix(k.bw);
-        mix(k.gi);
-        mix(k.tmode);
-        mix(k.inv);
-        return h;
-    }
-};
-
-static std::unordered_map<STpTsisKey, int, STpTsisHash> tp_tsids;
+static std::vector<STpTsis> tp_tsids;
 static SMutex tp_tsid_mutex;
 
-static STpTsisKey tp_key_for(adapter *ad) {
-    STpTsisKey key;
+static bool tp_snapshot(adapter *ad, transponder &snap) {
     std::lock_guard<SMutex> lock(ad->mutex);
     if (ad->tp.freq.value_or(0) <= 0)
-        return key;
-    key.aid = ad->id;
-    key.freq = ad->tp.freq.value_or(0);
-    key.sys = ad->tp.sys.value_or(SYS_UNDEFINED);
-    key.mtype = ad->tp.mtype.value_or(QAM_AUTO);
-    key.pol = ad->tp.pol.has_value() ? ad->tp.pol.value() + 1 : 0;
-    key.sr = ad->tp.sr.value_or(0);
-    key.diseqc = ad->tp.diseqc.value_or(0);
-    key.plp = ad->tp.plp_isi.value_or(-1);
-    key.ds = ad->tp.ds.value_or(-1);
-    key.code = ad->tp.pls_code.value_or(-1);
-    key.mode = ad->tp.pls_mode.has_value()
-                   ? static_cast<int>(ad->tp.pls_mode.value())
-                   : -1;
-    key.fec = ad->tp.fec.value_or(FEC_AUTO);
-    key.ro = ad->tp.ro.value_or(ROLLOFF_AUTO);
-    key.plts = ad->tp.plts.value_or(PILOT_AUTO);
-    key.bw = ad->tp.bw.value_or(8000000);
-    key.gi = ad->tp.gi.value_or(GUARD_INTERVAL_AUTO);
-    key.tmode = ad->tp.tmode.value_or(TRANSMISSION_MODE_AUTO);
-    key.inv = ad->tp.inversion.value_or(INVERSION_AUTO);
-    return key;
+        return false;
+    snap = ad->tp;
+    snap.pids.clear();
+    return true;
 }
 
 void tp_learn_tsis(adapter *ad, int tsid) {
     if (!ad || tsid < 0)
         return;
-    STpTsisKey key = tp_key_for(ad);
-    if (key.freq <= 0)
+    transponder snap;
+    if (!tp_snapshot(ad, snap))
         return;
     std::lock_guard<SMutex> lock(tp_tsid_mutex);
-    tp_tsids[key] = tsid;
+    for (auto &e : tp_tsids)
+        if (e.aid == ad->id && !compare_transponders(&e.tp, &snap)) {
+            e.tp = snap;
+            e.tsid = tsid;
+            return;
+        }
+    tp_tsids.push_back({ad->id, snap, tsid});
 }
 
 std::optional<int> tp_current_tsis(adapter *ad) {
     if (!ad)
         return std::nullopt;
-    STpTsisKey key = tp_key_for(ad);
-    if (key.freq <= 0)
+    transponder snap;
+    if (!tp_snapshot(ad, snap))
         return std::nullopt;
     std::lock_guard<SMutex> lock(tp_tsid_mutex);
-    auto it = tp_tsids.find(key);
-    if (it == tp_tsids.end())
-        return std::nullopt;
-    return it->second;
+    for (auto &e : tp_tsids)
+        if (e.aid == ad->id && !compare_transponders(&e.tp, &snap))
+            return e.tsid;
+    return std::nullopt;
 }
 
 int get_active_filters_for_pid(int master_filter, int aid, int pid, int flags) {
