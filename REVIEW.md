@@ -1,25 +1,70 @@
 # REVIEW.md
 
-Note: review the code in a subagent before merging.
+Review the code in a subagent before merging.
 
 ## Task for the review subagent
 
-Review the changes on the current branch against `master`
-(`git diff master...HEAD`), plus any touched test files.
+Review only issues introduced by the diff, including changes to tests.
+Use the PR's target branch (normally `master`) and the exact head under
+review. Record both the merge base and head commit IDs. For a local
+review against `master`, use `git diff master...HEAD`.
+
+## Establish what the diff caused
+
+- For each candidate finding, identify the changed line, the affected
+  caller or input, and the consequence. Read unchanged code as needed
+  to establish that link, even when the symptom appears outside the diff.
+- Compare the same scenario on the merge base and the head. Use the same
+  inputs, settings and test environment. If a run is impractical, trace
+  both paths and identify the exact change that causes the difference.
+- Report only failures the diff introduces or makes worse. Omit
+  pre-existing issues from findings, severity counts and the verdict,
+  even when a new test exposes them or the diff touches the same line.
+- If a new caller reaches a faulty helper, show how the diff makes
+  that path reachable and limit the finding to the new impact.
+- If attribution is uncertain, record the missing evidence as a coverage
+  gap. A failing test on the head alone does not establish causation.
+- On re-review, check the current head against its merge base. Use the
+  previous head to verify fixes and refresh the comparison after a rebase.
+
+In PR #1614, `-d 0:1-0 -k` worked on base `ce3e06f` and failed on
+head `31f8ea2` because the adapter copied the default before `-k`
+was parsed. Report that regression. Both revisions lost `~` when XML
+discovery went from one tuner to zero and back to three. Omit that
+existing failure.
+
+## Required C++23 style
+
+Use C++23 constructs in new and rewritten production code and tests.
+Report violations of the rules below, including new uses of C constructs
+where a C++ alternative serves the same purpose. CMake requires C++23
+for every build. The `CXX23` option controls stack traces.
+
+- Use `nullptr`, value initialization (`T{}`), named casts and typed
+  `constexpr` constants. Use `enum class` for new groups of related
+  values and `std::to_underlying` when an interface needs the integer.
+- Use RAII for ownership and locks. Use standard containers and smart
+  pointers for owned data, `std::span` for borrowed buffers and
+  `std::string_view` for borrowed text. Check the lifetime of each view.
+- Use range-based loops and standard algorithms for traversal and
+  searches. For a substring check, use `text.contains(key)`. Use
+  `std::ranges::find` when the position matters.
+- Keep C interfaces at the API boundary. Convert to the required
+  representation at the call site and keep the surrounding code in
+  C++23. Check support on the project's target toolchains.
 
 ## Scope sizing
 
-- First take stock of which files the change touches and how large it is,
-  then size the review to that list.
-- A small change gets a few focused reviewers plus one verify vote,
-  not the full multi-angle shape.
+- Size the review to the changed files and the paths they affect.
+- For a small change, use a few focused reviewers and one independent
+  verifier.
 - Scale the number and diversity of reviewers to the request,
   then stop on evidence state or an explicit caller or runtime boundary.
 - A fixed batch count never proves completion.
 - Stopping below the sized minimum on a caller or runtime boundary
-  is partial coverage; the verdict cap in Report format applies.
+  is partial coverage. Apply the verdict limit in Report format.
 
-## Rules (same as the original review protocol)
+## Review rules
 
 - Discovery pointers are not inspected evidence when the body is readable.
   Open and read every implementation and test body you cite.
@@ -38,78 +83,124 @@ Review the changes on the current branch against `master`
 - Split reviewers across genuinely different evidence surfaces
   (implementation, tests, design records, operational traces).
   Different role names do not increase coverage with the same search plan.
-- Adversarial verification: give the skeptic a concrete falsification target
-  for each material claim; retain only claims that survive inspected
-  counterevidence, and mark an unavailable or invalid verdict unresolved.
+- Give the verifier a concrete way to disprove each material claim.
+  Retain only claims that survive counterevidence. Mark unavailable
+  or invalid verdicts unresolved.
 - For behavior, abuse resistance, and a reported failure, use separate
   correctness, security, and reproduction lenses,
   each with a distinct falsification target.
-- Challenge the diagnosis, not just the patch: for a reported failure,
-  state each alternative mechanism consistent with the symptoms and
-  rule it in or out from inspected code. Untested trust is unresolved.
-- Trace changed values to every reader: when a change alters the value
-  or domain produced at a site, list every read of that value and
-  check each one, not just the readers the description names.
-- Fix the class, not the instance: when a change mirrors a precedent
-  or handles one member of a kind, list the kind's members and
-  disposition each (covered, out of scope with reason, or unresolved).
+- For a reported failure, consider alternative explanations for the
+  symptoms and check each against the code. Mark unverified assumptions
+  unresolved.
+- When a change alters a value or its range, trace it to every reader,
+  including callers outside the changed files.
+- When a change handles one member of a group, check other members
+  affected by the same change. Record coverage and unresolved cases.
 
 ## Patterns to watch for (from past review rounds)
 
+Use these patterns to test the diff. Each finding still needs evidence
+that the change introduced the problem.
+
+### Input and protocol state
+
 - Validate wire lengths before pointer arithmetic. Count the full header
   against capacity and distinguish missing bytes from a frame that cannot fit.
-- Cached hardware state dies with its fd: closing or reopening a device
-  invalidates state cached from it (LNB voltage/tone, DiSEqC position).
-  Audit every cache (e.g. `old_pol`/`old_hiband`/`old_diseqc`) on each
-  close, reopen, and device-switch path.
-- Newly load-bearing fields must join change detection: when a field
-  starts selecting hardware or state (delivery system picking a
-  frontend), every compare/retune/dedup function must compare it,
-  or same-parameter changes silently never take effect.
-- Probing must reach the state that routes: filling per-device
-  capability (frontend systems) without merging it into selection
-  state (adapter systems) leaves failure-retry paths unreachable.
-- Dead states need a reachable recovery: a failure that leaves a
-  resource unusable (closed fd, cleared active index) must have a
-  close/reinit path, and an identical retry must not report success
-  while the resource is still dead.
-- State set before success must reset on failure: fields assigned
-  before an operation completes (active frontend set before open)
-  need a reset on every failure and close path, not just the happy one.
+- Bound nested descriptor loops by their enclosing section, excluding
+  the CRC. Reject incomplete data before publishing a cache entry.
+- Process every PSI section in a packet, including a section that ends
+  before the pointer target. Check each section's filter match and CRC.
+- Apply only current table versions. Wait for all sections of one
+  version before retiring services or replacing PID mappings.
 - Apply downloaded configuration only after validating the complete response.
   Check that timeouts and interrupted transfers preserve the last good state.
-- Check driver semantics before designing fd lifetime: shared
-  hardware constraints live in the driver source (single demod
-  behind two frontends, `mfe_shared` EBUSY on second write-open);
-  read it before assuming opens, switches, or closes are cheap.
+- Distinguish a missing value from a valid zero, such as TSID 0.
+  Test the first observation as well as a repeated value.
+- Keep errors local to each request. Preserve the primary failure
+  through cleanup and distinguish permanent errors from retryable ones.
+
+### Configuration and hardware
+
+- Invalidate cached hardware state on close, reopen and device switch.
+  Check `old_pol`, `old_hiband` and `old_diseqc` for LNB and DiSEqC state.
+- Include every field that selects hardware or state in comparison,
+  retuning and deduplication. Test a delivery system change at the
+  same frequency.
+- Make probed frontend capabilities available to adapter selection.
+  Check that the router can reach a fallback after a failed probe.
+- Check the driver before changing descriptor lifetimes. Two frontends
+  can share one demodulator. With `mfe_shared`, a second write-open
+  can return `EBUSY`.
+- Keep server policy independent of its current devices. Test discovery
+  when the device count drops to zero and later recovers.
+- When copying defaults into devices, check both option orders. An earlier
+  option can allocate a device before a later option sets its default.
+- Replacing a preset must clear stale entries from the previous one.
+  Test repeated options with a shorter second list.
+- Key caches on the settings actually applied. Normalize defaults the
+  same way in tuning, comparison and lookup. Test cold and warm tunes.
+
+### Recovery and subscriptions
+
+- A closed descriptor or cleared active index needs a recovery path.
+  Retry the same request and verify the resource works before reporting
+  success.
+- Reset provisional state on every failure and close path. Check fields
+  assigned before success, such as the active frontend before open.
+- When a table changes, reconcile derived subscriptions even for running
+  services. Test PID replacement with no other changes and preserve
+  explicit requests and shared PIDs.
+- Check the result of a retry after freeing slots. A full table can
+  still leave a batch incomplete even when some entries were added.
+- Check every step of a PID migration, including removal and restoration
+  of siblings. Test the primary PID first and ensure retries run without
+  another client request.
+- Preserve updates that arrive during a running pass. Retry on the
+  owning adapter and recheck ownership before applying deferred work.
+- Record a send for deduplication only after success. On reconnect,
+  replay active registrations and leave failed or unsent items retryable.
+
+### Ownership and concurrency
+
+- Check capacity before indexing or reserving a slot. Exercise the
+  last valid index, a full pool and concurrent allocation.
+- Trace descriptor ownership through partial setup and registration
+  failure. Close unregistered descriptors and release reserved slots.
+- Check lock order across callbacks and cleanup. After dropping a lock,
+  revalidate the object and its identity before acting on a reused ID.
+- Read shared state under the writer's synchronization, including in
+  logging and status paths. Snapshot related fields together.
+- Check the lifetime of borrowed data and pooled objects across reuse.
+  Value-initialize temporaries with owning destructors. Restore test
+  globals before stack objects go out of scope.
 
 ## Convergence
 
 - Open discovery and a known evidence gap are different jobs.
-- Open discovery: track seen items across rounds; a round with no fresh item
-  is dry; stop discovery after two consecutive dry rounds.
-  A caller limit, capacity boundary, or runtime budget may stop it earlier;
-  that stop is partial unless all requested scope is covered.
-- Explicit gap follow-up: dispatch exactly one focused follow-up per gap
-  lineage, then carry the narrowed, reworded, or still-unresolved descendant
-  unchanged into synthesis. Never re-dispatch its new wording as a new gap.
+- Track diff-related items across discovery rounds. Stop after two
+  consecutive rounds with no new items.
+  If a caller limit, capacity boundary or runtime budget ends discovery
+  earlier, report partial coverage unless the requested scope is complete.
+- Assign one focused follow-up per evidence gap. Carry any remaining
+  uncertainty into the report, even if the follow-up narrowed the gap.
 
 ## Checklist
 
-- Correctness: logic errors, edge cases, off-by-one, error handling.
-- Security: injection, unsafe input, secrets.
-- Concurrency: races, deadlocks, lifetime issues.
-- Style: comments max 2 lines (see AGENTS.md); match surrounding conventions.
-- Tests: changed behavior covered, each pinning both the new outcome
-  and the preserved outcome; no weakened assertions or skipped tests.
+- Check logic, boundaries, error handling, input validation and secrets.
+- Check for races, deadlocks and lifetime issues.
+- Enforce the C++23 rules above and the two-line comment limit in AGENTS.md.
+- Verify tests cover both changed and preserved behavior. Check for
+  weakened assertions and skipped tests.
 
 ## Report format (adapted for agent reporting)
 
-- Findings ordered by severity: blocker / major / minor.
-- Each finding: `path:line`, short description (1-2 lines), suggested fix.
-- End with a one-line verdict: approve / approve with comments / request changes.
-- Cap the verdict to the coverage: a bare approve needs every rule
-  above applied to each material surface; bounded coverage names its
-  gaps as residual risk, verdicting at most approve with comments.
-- State omitted scope for top-N, sampling, no-retry, capacity, caller limit,
-  and runtime budget boundaries; never describe a bounded sample as exhaustive.
+- Order findings by severity from blocker to major to minor.
+- For each finding, give the changed `path:line`, triggering scenario,
+  base and head behavior, evidence linking the difference to the diff,
+  and a suggested fix.
+- End with a one-line verdict using `approve`, `approve with comments`
+  or `request changes`.
+- Use `approve` only with complete coverage. With limited coverage, list
+  the gaps and give at most `approve with comments`.
+- State what was omitted due to sampling, skipped retries, capacity,
+  caller limits or runtime budgets. Identify the scope of every sample.
