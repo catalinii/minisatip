@@ -85,6 +85,8 @@ const char *str_transport_type[] = {"UDP", "TCP", "SRT"};
 
 extern const char *fe_delsys[];
 int satip_post_init(adapter *ad);
+void satipc_close_rtsp_socket(adapter *ad, satipc *sip);
+int satipc_open_rtsp_socket(adapter *ad, satipc *sip, bool is_init);
 
 #define DEFAULT_LOG LOG_SATIPC
 
@@ -367,6 +369,28 @@ int satipc_close(sockets *s) {
     LOG("satip_close called for adapter %d, socket_id %d, handle %d "
         "timeout %d",
         s->sid, s->id, s->sock, s->timeout_ms.load());
+    adapter *ad = get_adapter(s->sid);
+    satipc *sip = ad ? get_satip(s->sid) : nullptr;
+    // Server closed RTSP while a stream waits for its session (#1634):
+    // reconnect and re-SETUP, keeping the RTP sockets.
+    if (ad && sip && sip->transport_type == SIP_TRANSPORT_UDP &&
+        s->id == ad->fe_sock && ad->sid_cnt > 0 && sip->stream_id == -1) {
+        const int dvr = ad->dvr;
+        const int sock = ad->sock;
+        bool reopened = false;
+        {
+            std::lock_guard<SMutex> lock(ad->mutex);
+            satipc_close_rtsp_socket(ad, sip);
+            ad->dvr = -1; // keep RTP sockets: open must not re-add the DVR
+            reopened = satipc_open_rtsp_socket(ad, sip, false) >= 0;
+            ad->dvr = dvr;
+            ad->sock = sock;
+            if (reopened)
+                satip_post_init(ad);
+        }
+        if (reopened)
+            return 0;
+    }
     close_adapter(s->sid);
     return 0;
 }
