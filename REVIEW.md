@@ -172,6 +172,8 @@ that the change introduced the problem.
   revalidate the object and its identity before acting on a reused ID.
 - Read shared state under the writer's synchronization, including in
   logging and status paths. Snapshot related fields together.
+- Drain atomic counters with exchange so concurrent increments survive
+  sampling. A separate read and reset can lose increments.
 - Check the lifetime of borrowed data and pooled objects across reuse.
   Value-initialize temporaries with owning destructors. Restore test
   globals before stack objects go out of scope.

@@ -4,6 +4,8 @@
 #include "dvb.h"
 #include "socketworks.h"
 #include <atomic>
+#include <cstdint>
+#include <mutex>
 #include <string>
 #include <sys/socket.h>
 
@@ -116,8 +118,15 @@ static inline streams *get_sid_nw(int i) {
     return (sid && sid->enabled) ? sid : NULL;
 }
 
-extern int64_t c_tbw, c_bw, c_bw_dmx;
-extern uint32_t c_reads, c_writes, c_failed_writes;
-extern int64_t c_ns_read, c_tt;
+struct BandwidthCounters {
+    std::atomic<std::int64_t> sent_bytes{}, dmx_bytes{}, total_bytes{};
+    std::atomic<std::int64_t> buffered_bytes{}, dropped_bytes{}, read_time_us{};
+    std::atomic<std::uint32_t> reads{}, writes{}, failed_writes{};
+};
+
+extern BandwidthCounters bandwidth_counters, bandwidth_sample;
+extern std::mutex bandwidth_sample_mutex;
+// Preserve the total bandwidth scale used by the status API.
+inline constexpr std::int64_t bandwidth_total_divisor = 1024576;
 
 #endif

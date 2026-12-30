@@ -5,6 +5,7 @@
 #include "minisatip.h"
 #include "pmt.h"
 #include "satipc.h"
+#include "stream.h"
 
 #include <algorithm>
 #include <array>
@@ -305,4 +306,26 @@ std::string get_json_state() {
                {"keys", std::move(keys_json)},
                {"ca_devices", std::move(devices)}};
     return state.dump(-1, ' ', false, json::error_handler_t::replace);
+}
+
+std::string get_json_bandwidth() {
+    constexpr auto order = std::memory_order_relaxed;
+    json state;
+    {
+        std::lock_guard lock(bandwidth_sample_mutex);
+        const auto reads = bandwidth_sample.reads.load(order);
+        const auto read_time = bandwidth_sample.read_time_us.load(order);
+        state = {{"bw", bandwidth_sample.sent_bytes.load(order) / 1024},
+                 {"dmx", bandwidth_sample.dmx_bytes.load(order) / 1024},
+                 {"tbw", bandwidth_sample.total_bytes.load(order) /
+                             bandwidth_total_divisor},
+                 {"reads", reads},
+                 {"writes", bandwidth_sample.writes.load(order)},
+                 {"fwrites", bandwidth_sample.failed_writes.load(order)},
+                 {"ns_read", read_time / std::max(reads, 1U)},
+                 {"tt", read_time / 1000},
+                 {"buffered", bandwidth_sample.buffered_bytes.load(order)},
+                 {"dropped", bandwidth_sample.dropped_bytes.load(order)}};
+    }
+    return state.dump();
 }

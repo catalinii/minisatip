@@ -25,6 +25,7 @@
 #include "minisatip.h"
 #include "socketworks.h"
 #include "utils/testing.h"
+#include "utils/ticks.h"
 #include <array>
 #include <nlohmann/json.hpp>
 #include <stdlib.h>
@@ -276,6 +277,88 @@ int test_read_http_state_json() {
     return 0;
 }
 
+int test_read_http_bandwidth_json() {
+    std::array<int, 2> pair{};
+    ASSERT(socketpair(AF_UNIX, SOCK_STREAM, 0, pair.data()) == 0,
+           "socketpair failed");
+    const int id =
+        sockets_add(pair[0], nullptr, -1, TYPE_HTTP, nullptr, nullptr, nullptr);
+    if (id < 0) {
+        close(pair[0]);
+        close(pair[1]);
+        return 1;
+    }
+
+    bandwidth_counters.sent_bytes = 2'053'248;
+    bandwidth_counters.dmx_bytes = 8'447;
+    bandwidth_counters.total_bytes = 0;
+    bandwidth_counters.buffered_bytes = 4'294'967'313;
+    bandwidth_counters.dropped_bytes = 4'294'967'314;
+    bandwidth_counters.read_time_us = 12'500;
+    bandwidth_counters.reads = 4;
+    bandwidth_counters.writes = 4'294'967'295U;
+    bandwidth_counters.failed_writes = 2;
+
+    extern std::int64_t init_tick;
+    (void)getTick();
+    const auto saved_tick = init_tick;
+    init_tick -= 1500;
+    sockets timer{};
+    calculate_bw(&timer);
+    init_tick = saved_tick;
+    const bool interval_drained = bandwidth_counters.sent_bytes.load() == 0 &&
+                                  bandwidth_counters.writes.load() == 0;
+
+    auto *socket = get_sockets(id);
+    std::string request = "POST /bandwidth.json HTTP/1.0\r\n"
+                          "Content-Length: 0\r\n\r\n";
+    socket->buf = reinterpret_cast<std::uint8_t *>(request.data());
+    socket->rlen = static_cast<int>(request.size());
+
+    const auto saved_options = opts;
+    std::array<char, 64> current{}, running{};
+    opts.datetime_current = current.data();
+    opts.time_running = running.data();
+    opts.disable_ssdp = 1;
+
+    captured_http.clear();
+    const auto saved_writev = std::exchange(_writev, capture_http_writev);
+    read_http(socket);
+    _writev = saved_writev;
+    opts = saved_options;
+    sockets_del(id);
+    close(pair[1]);
+
+    const std::string_view response = captured_http;
+    ASSERT(response.starts_with("HTTP/1.0 200 OK\r\n"), "missing 200 OK");
+    const auto separator = response.find("\r\n\r\n");
+    ASSERT(separator != std::string_view::npos, "missing header delimiter");
+    const auto body = response.substr(separator + 4);
+    const auto headers = response.substr(0, separator + 2);
+    ASSERT(
+        headers.contains("Content-Type: application/json; charset=utf-8\r\n"),
+        "missing JSON content type");
+    ASSERT(headers.contains("Content-Length: " + std::to_string(body.size()) +
+                            "\r\n"),
+           "wrong body length");
+
+    const nlohmann::json expected{{"bw", 2005},
+                                  {"dmx", 8},
+                                  {"tbw", 2},
+                                  {"reads", 4},
+                                  {"writes", 4'294'967'295U},
+                                  {"fwrites", 2},
+                                  {"ns_read", 3125},
+                                  {"tt", 12},
+                                  {"buffered", 4'294'967'313},
+                                  {"dropped", 4'294'967'314}};
+    ASSERT(nlohmann::json::parse(body, nullptr, false) == expected,
+           "bandwidth fields, units, or precision changed");
+    ASSERT(interval_drained,
+           "interval counters should be drained after sampling");
+    return 0;
+}
+
 int test_read_http_mmi_json() {
     ca_clear_mmi_messages();
     char dt_buf[64] = {};
@@ -352,6 +435,7 @@ int main() {
     TEST_FUNC(test_incomplete_and_invalid_requests(), "test request framing");
     TEST_FUNC(test_read_http_state_json(), "test GET /state.json");
     TEST_FUNC(test_read_http_mmi_json(), "test GET /mmi.json via read_http()");
+    TEST_FUNC(test_read_http_bandwidth_json(), "test POST /bandwidth.json");
 
     return 0;
 }

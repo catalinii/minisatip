@@ -1619,8 +1619,9 @@ int read_http(sockets *s) {
         return 0;
     }
 
-    if (url_sv == "/state.json") {
-        const auto json = get_json_state();
+    if (url_sv == "/state.json" || url_sv == "/bandwidth.json") {
+        const auto json =
+            url_sv == "/state.json" ? get_json_state() : get_json_bandwidth();
         if (!std::in_range<int>(json.size())) {
             http_response(s, 500, nullptr, nullptr, 0, 0);
             return 0;
@@ -1631,20 +1632,6 @@ int read_http(sockets *s) {
                       "Connection: close\r\n"
                       "Access-Control-Allow-Origin: *",
                       json.data(), 0, static_cast<int>(json.size()));
-        return 0;
-    }
-
-    if (url_sv == "/bandwidth.json") {
-        char *json = (char *)malloc(JSON_BANDWIDTH_MAXLEN);
-        int len = get_json_bandwidth(json, JSON_BANDWIDTH_MAXLEN);
-        http_response(
-            s, 200,
-            (char *)("Content-Type: application/json; charset=utf-8\r\n"
-                     "X-Content-Type-Options: nosniff\r\n"
-                     "Connection: close\r\n"
-                     "Access-Control-Allow-Origin: *"),
-            json, 0, len);
-        free(json);
         return 0;
     }
 

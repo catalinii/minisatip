@@ -22,11 +22,8 @@
 #include "api/variables.h"
 #include "adapter.h"
 #include "minisatip.h"
-#include "utils.h"
 #include "utils/logging/logging.h"
-#include <stdint.h>
-#include <stdio.h>
-#include <string.h>
+#include <utility>
 
 std::string render_satip_xml(std::string_view xml) {
     const std::pair<std::string_view, std::string> replacements[] = {
@@ -154,32 +151,4 @@ int escape_json_string(char *dest, int dl, char *src, int sl) {
     dest[j++] = '"';
     dest[j] = 0;
     return j;
-}
-
-extern SMutex bw_mutex;
-
-// TODO: Refactor this so these re-declarations aren't needed
-extern int64_t c_tbw, c_bw, c_bw_dmx, c_buffered, c_dropped;
-extern uint32_t c_reads, c_writes, c_failed_writes;
-extern int64_t c_ns_read, c_tt;
-
-int get_json_bandwidth(char *buf, int len) {
-    int ptr = 0;
-    std::lock_guard<SMutex> lock(bw_mutex);
-    strlcatf(buf, len, ptr, "\
-{\n\
-\"bw\":%jd,\n\
-\"dmx\":%jd,\n\
-\"tbw\":%jd,\n\
-\"reads\":%u,\n\
-\"writes\":%u,\n\
-\"fwrites\":%u,\n\
-\"ns_read\":%jd,\n\
-\"tt\":%jd,\n\
-\"buffered\":%jd,\n\
-\"dropped\":%jd\n\
-}",
-             c_bw, c_bw_dmx, c_tbw, c_reads, c_writes, c_failed_writes,
-             c_ns_read, c_tt, c_buffered, c_dropped);
-    return ptr;
 }

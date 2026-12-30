@@ -731,8 +731,6 @@ struct_sockets::~struct_sockets() {
 std::atomic<int> run_loop{1}; // cleared by the signal handler
 extern pthread_t main_tid;
 extern int bwnotify;
-extern std::atomic<int64_t> bw, buffered_bytes, dropped_bytes;
-extern std::atomic<uint32_t> writes, failed_writes;
 
 // remove __thread if your platform does not support threads.
 // also make sure to run with option -t (no threads)
@@ -1332,13 +1330,14 @@ int my_writev(sockets *s, struct iovec *iov, int iiov) {
         stime = getTick() - stime;
 
     if (rv > 0) {
-        bw += rv;
-        writes++;
+        bandwidth_counters.sent_bytes.fetch_add(rv, std::memory_order_relaxed);
+        bandwidth_counters.writes.fetch_add(1, std::memory_order_relaxed);
     }
 
     if (rv != len) {
         if (rv <= 0)
-            failed_writes++;
+            bandwidth_counters.failed_writes.fetch_add(
+                1, std::memory_order_relaxed);
         DEBUGM("writev handle %d, iiov %d, len %d, rv %d, errno %d", s->sock,
                iiov, len, rv, _errno);
     }
@@ -1510,7 +1509,8 @@ int sockets_writev_prio(int sock_id, struct iovec *iov, int iovcnt,
                 s->id, len - offset, s->overflow / 1048576.0, len, offset, rv,
                 fifo_available(&s->fifo));
         s->overflow += len - offset;
-        dropped_bytes += len - offset;
+        bandwidth_counters.dropped_bytes.fetch_add(len - offset,
+                                                   std::memory_order_relaxed);
 
         return 0;
     }
@@ -1520,7 +1520,8 @@ int sockets_writev_prio(int sock_id, struct iovec *iov, int iovcnt,
     LOGM("got %d bytes, offset %d, rv %d, buffered %d bytes - used %zu", len,
          offset, rv, copied, fifo_used(&s->fifo));
     s->buffered_bytes += copied;
-    buffered_bytes += copied;
+    bandwidth_counters.buffered_bytes.fetch_add(copied,
+                                                std::memory_order_relaxed);
     return offset;
 }
 
