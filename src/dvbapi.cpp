@@ -20,7 +20,6 @@
 
 #include "dvbapi.h"
 #include "adapter.h"
-#include "api/status.h"
 #include "dvb.h"
 #include "minisatip.h"
 #include "pmt.h"
@@ -36,7 +35,6 @@
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <format>
 #include <math.h>
 #include <net/if.h>
 #include <netdb.h>
@@ -1086,94 +1084,4 @@ void unregister_dvbapi() {
     LOG("unregistering dvbapi as the socket is closed");
     del_ca(&dvbapi);
     dvbapi_ca = -1;
-}
-
-std::string get_channel_for_key(int key) {
-    int pmt_id = -1;
-    if (auto *k = get_key(key)) {
-        std::lock_guard<SMutex> lock(k->mutex);
-        if (k->enabled)
-            pmt_id = k->pmt_id;
-    }
-    auto *pmt = pmt_id >= 0 ? get_pmt(pmt_id) : nullptr;
-    if (!pmt)
-        return {};
-
-    std::string name;
-    int sid;
-    {
-        std::lock_guard<SMutex> lock(pmt->mutex);
-        if (!pmt->enabled)
-            return {};
-        name = status_text(pmt->name);
-        sid = pmt->sid;
-    }
-    return std::format("{} (SID {})", name.empty() ? "unknown" : name, sid);
-}
-
-// Slot readers for the status API; a null slot reads as zero/empty.
-static SKey *get_key_nw(int i) {
-    if (i < 0 || i >= MAX_KEYS)
-        return NULL;
-    return keys[static_cast<size_t>(i)];
-}
-
-// Live ECM/EMM pids of a key, deduplicated. filter_id is the slot
-// liveness authority; pid[] may hold a stale value after free.
-std::string get_key_ecmpids(int i) {
-    const auto *k = get_key_nw(i);
-    if (!k)
-        return {};
-
-    std::string result;
-    std::array<int, MAX_KEY_FILTERS> seen{};
-    auto end = seen.begin();
-    for (int slot : std::views::iota(0, MAX_KEY_FILTERS)) {
-        if (k->filter_id[slot] < 0)
-            continue;
-        const int pid = k->pid[slot];
-        if (pid < 0 || std::ranges::find(seen.begin(), end, pid) != end)
-            continue;
-        *end++ = pid;
-        if (!result.empty())
-            result += ',';
-        result += std::to_string(pid);
-    }
-    return result;
-}
-
-namespace {
-KeyStatus capture_key(int id, SKey &key) {
-    KeyStatus status{};
-    status.id = id;
-    {
-        std::lock_guard<SMutex> lock(key.mutex);
-        status.enabled = key.enabled.load();
-        status.hops = key.hops;
-        status.ecmtime = key.ecmtime;
-        status.pmt = key.pmt_pid;
-        status.adapter = key.adapter;
-        if (status.enabled) {
-            status.caid = key.caid;
-            status.info_pid = key.info_pid;
-        }
-        status.ecmpids = get_key_ecmpids(id);
-        status.cardsystem = status_text(key.cardsystem);
-        status.reader = status_text(key.reader);
-        status.from = status_text(key.from);
-        status.protocol = status_text(key.protocol);
-    }
-    status.channel = get_channel_for_key(id);
-    return status;
-}
-
-} // namespace
-
-std::vector<KeyStatus> collect_key_status() {
-    std::vector<KeyStatus> result;
-    for (int id : std::views::iota(0, MAX_KEYS)) {
-        if (auto *key = get_key_nw(id))
-            result.push_back(capture_key(id, *key));
-    }
-    return result;
 }

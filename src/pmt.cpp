@@ -20,7 +20,6 @@
 
 #include "pmt.h"
 #include "adapter.h"
-#include "api/status.h"
 #include "dvb.h"
 #include "dvbapi.h"
 #include "minisatip.h"
@@ -2923,40 +2922,6 @@ int pmt_add_ca_descriptor(SPMT *pmt, uint8_t *buf, int buf_len,
              pmt->ca[i]->id, pmt->ca[i]->pid, len);
     }
     return len;
-}
-
-std::string get_channel_for_adapter(int aid) {
-    const auto *ad = get_adapter_nw(aid);
-    if (!ad)
-        return {};
-
-    std::string result;
-    for (int i = 0; i < ad->active_pmts; ++i) {
-        const auto *pmt = get_pmt(ad->active_pmt[i]);
-        if (!pmt || pmt->state != PMT_RUNNING || !pmt->name[0])
-            continue;
-        if (!result.empty())
-            result += ',';
-        result += status_text(pmt->name);
-    }
-    return result;
-}
-
-std::string get_pmt_for_adapter(int aid) {
-    const auto *ad = get_adapter_nw(aid);
-    if (!ad)
-        return {};
-
-    std::string result;
-    for (int i = 0; i < ad->active_pmts; ++i) {
-        const auto *pmt = get_pmt(ad->active_pmt[i]);
-        if (!pmt || pmt->state != PMT_RUNNING)
-            continue;
-        if (!result.empty())
-            result += ',';
-        result += std::to_string(pmt->pid);
-    }
-    return result;
 }
 
 int pmt_init() {

@@ -19,7 +19,6 @@
  */
 #include "stream.h"
 #include "adapter.h"
-#include "api/status.h"
 #include "dvb.h"
 #include "minisatip.h"
 #include "pmt.h"
@@ -1528,96 +1527,20 @@ int get_stream_rport(int s_id) {
     return get_sockaddr_port(sid->sa);
 }
 
-static std::string_view stream_protocol(int type) {
-    switch (type) {
-    case STREAM_HTTP:
-        return "HTTP";
-    case STREAM_RTSP_UDP:
-        return "RTP/UDP";
-    case STREAM_RTSP_TCP:
-        return "RTP/TCP";
-    case STREAM_RTSP_SRT:
-        return "SRT";
-    default:
-        return "unkown";
-    }
-}
-
-static std::string stream_pids(const streams &stream, int id) {
-    auto *ad = get_adapter(stream.adapter);
+std::string get_stream_pids(int id, const streams &stream) {
+    if (!stream.enabled)
+        return {};
+    const auto *ad = get_adapter_nw(stream.adapter.load());
     if (!ad)
         return {};
 
     std::string result;
-    for (auto &entry : ad->pids) {
-        if (entry.flags != PID_STATE_ACTIVE || !entry.has_stream(id))
+    for (const auto &entry : ad->pids) {
+        if (entry.flags != PID_STATE_ACTIVE || !entry.sid.contains(id))
             continue;
         if (!result.empty())
             result += ',';
         result += entry.pid == 8192 ? "all" : std::to_string(entry.pid);
-    }
-    return result;
-}
-
-char *get_stream_pids(int s_id, char *dest, int max_size) {
-    int len = 0;
-    int i;
-    streams *s = get_sid_nw(s_id);
-    adapter *ad;
-    dest[0] = 0;
-
-    if (!s)
-        return dest;
-
-    ad = get_adapter(s->adapter);
-
-    if (!ad)
-        return dest;
-
-    for (i = 0; i < MAX_PIDS; i++)
-        if (ad->pids[i].flags == PID_STATE_ACTIVE) {
-            if (ad->pids[i].has_stream(s_id)) {
-                if (ad->pids[i].pid == 8192)
-                    strlcatf(dest, max_size, len, "all,");
-                else
-                    strlcatf(dest, max_size, len, "%d,", ad->pids[i].pid);
-            }
-        }
-    if (len > 0) {
-        len--;
-        dest[len] = 0;
-    }
-    return dest;
-}
-
-std::vector<StreamStatus> collect_stream_status() {
-    std::vector<StreamStatus> result;
-    for (int id : std::views::iota(0, MAX_STREAMS)) {
-        const auto *slot = streams_pool[static_cast<std::size_t>(id)];
-        if (!slot)
-            continue;
-
-        StreamStatus status{};
-        status.id = id;
-        status.enabled = slot->enabled.load();
-        status.play = slot->do_play;
-        status.adapter = slot->adapter.load();
-        status.useragent = status_text(slot->useragent);
-        if (status.enabled) {
-            const auto address = slot->sa;
-            std::array<char, INET6_ADDRSTRLEN> host{};
-            get_sockaddr_host(address, host.data(),
-                              static_cast<socklen_t>(host.size()));
-            status.rhost = host.data();
-            status.rport = get_sockaddr_port(address);
-            status.proto = stream_protocol(slot->type);
-            status.pids = stream_pids(*slot, id);
-            auto *socket = get_sockets(slot->rsock_id);
-            status.overflow = socket ? socket->overflow : -1;
-            if (socket)
-                status.buffered = static_cast<int>(queued_bytes(socket));
-        }
-        result.push_back(std::move(status));
     }
     return result;
 }

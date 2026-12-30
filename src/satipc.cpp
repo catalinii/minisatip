@@ -1748,7 +1748,6 @@ int satipc_send_setup(adapter *ad, satipc *sip) {
 
 void satipc_get_pids(adapter *ad, satipc *sip, char *url, int size,
                      int send_pids) {
-    char tmp_url[1000];
     int len = 0;
 
     // Use pids= only when forced to use pids=
@@ -1760,19 +1759,15 @@ void satipc_get_pids(adapter *ad, satipc *sip, char *url, int size,
     if (!sip->lap && !sip->ldp)
         send_pids = 1;
 
-    get_adapter_pids(ad->id, tmp_url, sizeof(tmp_url));
-    if ((!strcmp(tmp_url, "all") || !strcmp(tmp_url, "none"))) {
+    auto pids = get_adapter_pids(*ad);
+    if (pids == "all" || pids == "none")
         send_pids = 1;
-    }
-    if (!strcmp(tmp_url, "all") && sip->no_pids_all) {
-        int tmp_len = 0;
-        strcatf(tmp_url, tmp_len,
-                "0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20");
-    }
+    if (pids == "all" && sip->no_pids_all)
+        pids = "0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20";
 
     if (send_pids) {
         strlcatf(url, size, len, "pids=");
-        _strncpy(url + len, tmp_url, size - len);
+        _strncpy(url + len, pids.c_str(), size - len);
         sip->lap = 0;
         sip->ldp = 0;
         return;

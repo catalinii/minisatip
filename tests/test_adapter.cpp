@@ -19,9 +19,9 @@
  */
 
 #include "adapter.h"
-#include "api/status.h"
 #include "minisatip.h"
 #include "socketworks.h"
+#include "state_json_test.h"
 #include "stream.h"
 #include "utils.h"
 #include "utils/testing.h"
@@ -178,23 +178,17 @@ int test_describe_adapter_large_plp_ds() {
     return 0;
 }
 
-static std::optional<AdapterStatus> read_adapter_status(int id) {
-    const auto adapters = collect_adapter_status();
-    const auto status = std::ranges::find(adapters, id, &AdapterStatus::id);
-    return status == adapters.end() ? std::nullopt : std::optional{*status};
-}
-
 int test_get_adapter_name() {
     adapter ad{};
     auto *saved = std::exchange(a[0], &ad);
     ad.adapter_name.assign(1200, 'x');
-    const auto status = read_adapter_status(0);
+    const auto status = status_record("adapters", 0);
     a[0] = nullptr;
-    const auto missing = read_adapter_status(0);
+    const auto missing = status_record("adapters", 0);
     a[0] = saved;
 
-    ASSERT(status && status->name == ad.adapter_name, "full adapter name");
-    ASSERT(!missing, "missing adapter has no status record");
+    ASSERT(status.at("name") == ad.adapter_name, "full adapter name");
+    ASSERT(missing.is_null(), "missing adapter has no status record");
     return 0;
 }
 
@@ -654,11 +648,12 @@ int test_get_adapter_ccerrs() {
     ad.pids[2].cc_err = 70; // past the old summed pair
     ad.pids[3].flags = PID_STATE_INACTIVE;
     ad.pids[3].cc_err = 80; // inactive pids are skipped
-    const auto status = read_adapter_status(0);
+    const auto status = status_record("adapters", 0);
     a[0] = saved_a;
 
-    ASSERT(status, "adapter status is missing");
-    ASSERT_EQUAL(status->ccerr, 81, "status sums this counter for active PIDs");
+    ASSERT(status.is_object(), "adapter status is missing");
+    ASSERT_EQUAL(status.at("ccerr").get<int>(), 81,
+                 "status sums this counter for active PIDs");
     return 0;
 }
 
@@ -678,11 +673,11 @@ int test_get_adapter_ccerrs2() {
     ad.pids[2].cc_err2 = 50; // past the old summed pair
     ad.pids[3].flags = PID_STATE_INACTIVE;
     ad.pids[3].cc_err2 = 60; // inactive pids are skipped
-    const auto status = read_adapter_status(0);
+    const auto status = status_record("adapters", 0);
     a[0] = saved_a;
 
-    ASSERT(status, "adapter status is missing");
-    ASSERT_EQUAL(status->ccerr2, 57,
+    ASSERT(status.is_object(), "adapter status is missing");
+    ASSERT_EQUAL(status.at("ccerr2").get<int>(), 57,
                  "status sums this counter for active PIDs");
     return 0;
 }
@@ -725,11 +720,11 @@ int test_get_adapter_decerrs() {
     ad.pids[MAX_PIDS - 1].dec_err = 9; // the last slot counts too
     ad.pids[3].flags = PID_STATE_INACTIVE;
     ad.pids[3].dec_err = 80; // inactive pids are skipped
-    const auto status = read_adapter_status(0);
+    const auto status = status_record("adapters", 0);
     a[0] = saved_a;
 
-    ASSERT(status, "adapter status is missing");
-    ASSERT_EQUAL(status->decerr, 90,
+    ASSERT(status.is_object(), "adapter status is missing");
+    ASSERT_EQUAL(status.at("decerr").get<int>(), 90,
                  "status sums this counter for active PIDs");
     return 0;
 }

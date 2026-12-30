@@ -34,7 +34,6 @@
 #include <sys/ioctl.h>
 
 #include "adapter.h"
-#include "api/status.h"
 #include "dvb.h"
 #include "dvbapi.h"
 #include "pmt.h"
@@ -1511,7 +1510,6 @@ char *itoa_positive(char *dest, int val) {
     return dest;
 }
 
-char *get_stream_pids(int s_id, char *dest, int max_size);
 char *describe_adapter(int sid, int aid, char *dad, size_t ld) {
     int use_ad, len;
     transponder *t;
@@ -1613,8 +1611,8 @@ char *describe_adapter(int sid, int aid, char *dad, size_t ld) {
     if (len >= static_cast<int>(ld)) // truncated, no room for the pids
         return dad;
     if (use_ad) {
-        if (!*get_stream_pids(sid, dad + len, static_cast<int>(ld) - len))
-            strlcatf(dad, ld, len, "%s", "none");
+        const auto pids = ss ? get_stream_pids(sid, *ss) : std::string{};
+        strlcatf(dad, ld, len, "%s", pids.empty() ? "none" : pids.c_str());
     }
 
     if (!use_ad) {
@@ -2336,7 +2334,10 @@ int signal_thread(sockets *s __attribute__((unused))) {
     return 0;
 }
 
-static std::string adapter_pids(const adapter &ad) {
+std::string get_adapter_pids(const adapter &ad) {
+    if (!ad.enabled)
+        return {};
+
     std::string result;
     for (const auto &entry : ad.pids) {
         if (entry.flags != PID_STATE_ACTIVE && entry.flags != PID_STATE_NEW)
@@ -2350,128 +2351,7 @@ static std::string adapter_pids(const adapter &ad) {
         }
         result += std::to_string(entry.pid);
     }
-    return result.empty() ? "none" : std::move(result);
-}
-
-char *get_adapter_pids(int aid, char *dest, int max_size) {
-    int len = 0;
-    int i;
-    adapter *ad = get_adapter_nw(aid);
-    dest[0] = 0;
-
-    if (!ad)
-        return dest;
-
-    for (i = 0; i < MAX_PIDS; i++)
-        if (ad->pids[i].flags == PID_STATE_ACTIVE ||
-            ad->pids[i].flags == PID_STATE_NEW) {
-            int pid = ad->pids[i].pid;
-            if (pid == 8192) {
-                strlcatf(dest, max_size, len, "all,");
-                break;
-            } else
-                strlcatf(dest, max_size, len, "%d,", pid);
-        }
-    if (len > 0)
-        dest[len - 1] = 0;
-    else
-        strlcatf(dest, max_size, len, "none");
-
-    return dest;
-}
-
-static std::string get_all_delsys(const adapter &ad) {
-    std::string result;
-    bool first = true;
-    for (const auto system : ad.sys) {
-        if (system <= 0)
-            continue;
-        if (!std::exchange(first, false))
-            result += ',';
-        result += fe_delsys_map.reverse_lookup(system);
-    }
+    if (result.empty())
+        return "none";
     return result;
-}
-
-namespace {
-int status_frontend(int frontend) {
-    if (frontend == 0)
-        return 0;
-    const auto match = std::ranges::find(fe_map, frontend - 1);
-    return match == std::end(fe_map)
-               ? -1
-               : static_cast<int>(match - std::begin(fe_map)) + 1;
-}
-
-AdapterStatus capture_adapter(int id, const adapter &ad) {
-    AdapterStatus status{};
-    status.id = id;
-    status.mtype = QAM_AUTO;
-    status.gi = GUARD_INTERVAL_AUTO;
-    status.enabled = ad.enabled.load();
-    status.type = ad.type;
-    status.strength = ad.strength;
-    status.snr = ad.snr;
-    status.db = ad.db;
-    status.ber = static_cast<int>(ad.ber);
-    status.master = ad.master_sid;
-    status.sidcount = ad.sid_cnt;
-    status.phyad = ad.pa;
-    status.phyfd = ad.fn;
-    status.disabled = disabled[id];
-    if (!status.disabled)
-        status.name = ad.adapter_name;
-#ifndef DISABLE_SATIPCLIENT
-    if (const auto *server = satip[id]) {
-        status.satip = status_text(server->sip);
-        status.satip_transport_type = server->transport_type;
-    }
-#endif
-    if (!status.enabled)
-        return status;
-    const auto &tp = ad.tp;
-    status.pos = tp.diseqc.value_or(0);
-    status.freq = tp.freq.value_or(0) / 1000;
-    status.pol = tp.pol.value_or(0);
-    status.sr = tp.sr.value_or(0) / 1000;
-    status.bw = tp.bw.value_or(8000000) / 1000;
-    status.stream = tp.plp_isi.value_or(-1);
-    status.fe = status_frontend(tp.fe.value_or(0));
-    status.sys = tp.sys.value_or(SYS_UNDEFINED);
-    status.mtype = tp.mtype.value_or(QAM_AUTO);
-    status.t2id = tp.t2id.value_or(0);
-    status.c2tft = tp.c2tft.value_or(0);
-    status.plp = tp.ds.value_or(-1);
-    status.plsc = tp.pls_code.value_or(-1);
-    status.sm = tp.sm.value_or(0);
-    status.gi = tp.gi.value_or(GUARD_INTERVAL_AUTO);
-    status.allsys = get_all_delsys(ad);
-    status.pids = adapter_pids(ad);
-    for (const auto &pid : ad.pids) {
-        if (pid.flags != PID_STATE_ACTIVE)
-            continue;
-        status.ccerr += pid.cc_err;
-        status.ccerr2 += pid.cc_err2;
-        status.decerr += pid.dec_err;
-    }
-#ifndef DISABLE_PMT
-    status.channel = get_channel_for_adapter(id);
-    status.pmt = get_pmt_for_adapter(id);
-#endif
-    return status;
-}
-
-} // namespace
-
-std::vector<AdapterStatus> collect_adapter_status() {
-    std::vector<AdapterStatus> adapters;
-    for (int id : std::views::iota(0, MAX_ADAPTERS)) {
-        if (const auto *ad = get_adapter_slot(id))
-            adapters.push_back(capture_adapter(id, *ad));
-    }
-    return adapters;
-}
-
-TunerStatus collect_tuner_status() {
-    return {tuner_s2, tuner_t2, tuner_c2, tuner_t, tuner_c, tuner_ac, tuner_at};
 }

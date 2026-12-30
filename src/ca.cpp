@@ -31,7 +31,6 @@ alternative source
 #include "tables.h"
 #include <linux/dvb/ca.h>
 
-#include "api/status.h"
 #include "api/variables.h"
 #include "utils.h"
 #include "utils/dvb/dvb_support.h"
@@ -40,7 +39,6 @@ alternative source
 #include <array>
 #include <charconv>
 #include <deque>
-#include <format>
 #include <memory>
 #include <openssl/aes.h>
 #include <openssl/crypto.h>
@@ -4667,34 +4665,4 @@ void set_ca_channels(char *o) {
             next_dash = rem.find('-', next_dash + 1);
         }
     }
-}
-
-std::string get_ca_caids_string(int i) {
-    const auto *device = ca_devices[i];
-    if (!device)
-        return {};
-
-    std::string result;
-    for (std::size_t k = 0;
-         k < std::min<std::size_t>(device->caids, std::size(device->caid));
-         ++k) {
-        if (!result.empty())
-            result += ", ";
-        std::format_to(std::back_inserter(result), "{:04X}", device->caid[k]);
-    }
-    return result;
-}
-
-std::vector<CaStatus> collect_ca_status() {
-    std::vector<CaStatus> devices;
-    for (int id = 0; id < MAX_ADAPTERS; ++id) {
-        if (const auto *device = ca_devices[id]) {
-            devices.push_back({.id = id,
-                               .enabled = device->enabled,
-                               .state = device->state,
-                               .caids = get_ca_caids_string(id),
-                               .ci_name = status_text(device->ci_name)});
-        }
-    }
-    return devices;
 }

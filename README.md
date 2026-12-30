@@ -348,9 +348,9 @@ records. This replaces the previous parallel arrays such as `ad_freq`
 and `st_adapter`. Deploy the updated `status.html` and `satfinder.html`
 together with the binary.
 
-Each subsystem collects the public values into a plain struct.
-[src/api/state_json.cpp](src/api/state_json.cpp) lists the fields to serialize
-with nlohmann/json. Custom HTML pages can read `/state.json` in JavaScript.
+[src/api/state_json.cpp](src/api/state_json.cpp) maps the public fields
+from the live structs directly to JSON and computes the values used by the
+pages. Custom HTML pages can read `/state.json` in JavaScript.
 The server serves HTML as static files and still substitutes the fields used
 by the bundled SAT>IP XML template.
 

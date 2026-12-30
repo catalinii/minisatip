@@ -94,6 +94,7 @@ int fix_master_sid(int a_id);
 int rtcp_confirm(sockets *s);
 char *get_stream_rhost(int s_id, char *dest, int ld);
 int get_stream_rport(int s_id);
+std::string get_stream_pids(int id, const streams &stream);
 int get_streams_for_adapter(int aid);
 int find_session_id(int id);
 int calculate_bw(sockets *s);

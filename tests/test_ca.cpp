@@ -23,6 +23,7 @@
 #include "dvb.h"
 #include "minisatip.h"
 #include "socketworks.h"
+#include "state_json_test.h"
 #include "tables.h"
 #include "utils.h"
 #include "utils/testing.h"
@@ -805,23 +806,25 @@ int test_get_authdata_filename() {
     return 0;
 }
 
-int test_get_ca_caids_string() {
+int test_status_caids() {
     ca_devices[0] = alloc_ca_device();
 
     // No CAIDs
     ca_devices[0]->caids = 0;
-    ASSERT(get_ca_caids_string(0) == "", "invalid empty CAID string");
+    ASSERT(status_record("ca_devices", 0).at("caids") == "",
+           "invalid empty CAID string");
 
     // One CAID
     ca_devices[0]->caids = 1;
     ca_devices[0]->caid[0] = 0x0B00;
-    ASSERT(get_ca_caids_string(0) == "0B00", "invalid single CAID string");
+    ASSERT(status_record("ca_devices", 0).at("caids") == "0B00",
+           "invalid single CAID string");
 
     // Multiple CAIDs
     ca_devices[0]->caids = 3;
     ca_devices[0]->caid[1] = 0x0B01;
     ca_devices[0]->caid[2] = 0x0B02;
-    ASSERT(get_ca_caids_string(0) == "0B00, 0B01, 0B02",
+    ASSERT(status_record("ca_devices", 0).at("caids") == "0B00, 0B01, 0B02",
            "invalid single CAID string");
 
     free(ca_devices[0]);
@@ -3195,7 +3198,7 @@ int main() {
 
     TEST_FUNC(test_set_ca_channels_parsing(),
               "testing set_ca_channels parsing");
-    TEST_FUNC(test_get_ca_caids_string(), "testing CAID string generation");
+    TEST_FUNC(test_status_caids(), "testing CAID string generation");
     TEST_FUNC(test_multiple_pmt(), "testing CA multiple pmt");
     memset(d.capmt, -1, sizeof(d.capmt));
     TEST_FUNC(test_capmt_uses_empty_slots_first(),

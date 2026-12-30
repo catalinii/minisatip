@@ -20,7 +20,7 @@
  *
  */
 #include "api/variables.h"
-#include "api/status.h"
+#include "adapter.h"
 #include "minisatip.h"
 #include "utils.h"
 #include "utils/logging/logging.h"
@@ -29,18 +29,17 @@
 #include <string.h>
 
 std::string render_satip_xml(std::string_view xml) {
-    const auto tuners = collect_tuner_status();
     const std::pair<std::string_view, std::string> replacements[] = {
         {"$version$", app_version},
         {"$uuid$", opts.uuid},
         {"$http_host$", opts.http_host ? opts.http_host : ""},
-        {"$tuner_s2$", std::to_string(tuners.s2)},
-        {"$tuner_t2$", std::to_string(tuners.t2)},
-        {"$tuner_c2$", std::to_string(tuners.c2)},
-        {"$tuner_t$", std::to_string(tuners.t)},
-        {"$tuner_c$", std::to_string(tuners.c)},
-        {"$tuner_ac$", std::to_string(tuners.ac)},
-        {"$tuner_at$", std::to_string(tuners.at)},
+        {"$tuner_s2$", std::to_string(tuner_s2)},
+        {"$tuner_t2$", std::to_string(tuner_t2)},
+        {"$tuner_c2$", std::to_string(tuner_c2)},
+        {"$tuner_t$", std::to_string(tuner_t)},
+        {"$tuner_c$", std::to_string(tuner_c)},
+        {"$tuner_ac$", std::to_string(tuner_ac)},
+        {"$tuner_at$", std::to_string(tuner_at)},
     };
 
     std::string result{xml};

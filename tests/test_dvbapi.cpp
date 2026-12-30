@@ -15,16 +15,15 @@
  * along with this program; if not, see <https://www.gnu.org/licenses/>.
  */
 #include "adapter.h"
-#include "api/status.h"
 #include "dvbapi.h"
 #include "minisatip.h"
 #include "pmt.h"
 #include "socketworks.h"
+#include "state_json_test.h"
 #include "tables.h"
 #include "utils.h"
 #include "utils/testing.h"
 #include "utils/ticks.h"
-#include <optional>
 
 #include <algorithm>
 #include <array>
@@ -43,8 +42,6 @@ extern std::atomic<int> dvbapi_is_enabled;
 extern std::atomic<int> sock;
 extern std::atomic<int> dvbapi_sock;
 extern std::atomic<int> dvbapi_ca;
-std::string get_channel_for_key(int key);
-std::string get_key_ecmpids(int key);
 int dvbapi_add_pmt(adapter *ad, SPMT *pmt, int update);
 void dvbapi_close_socket();
 int pmt_del(int id);
@@ -187,12 +184,12 @@ int test_channel_falls_back_to_sid() {
     k->pmt_id = 0;
 
     // No SDT seen: the name is empty, the SID still identifies it
-    ASSERT(get_channel_for_key(id) == "unknown (SID 1234)",
+    ASSERT(status_record("keys", id).at("channel") == "unknown (SID 1234)",
            "channel must show unknown with the SID without SDT");
 
     // SDT seen: the name wins, and the SID rides along (#1610)
     strcpy(pmt->name, "Test Channel");
-    ASSERT(get_channel_for_key(id) == "Test Channel (SID 1234)",
+    ASSERT(status_record("keys", id).at("channel") == "Test Channel (SID 1234)",
            "channel must show the SDT name and the SID");
 
     keys_del(id);
@@ -439,21 +436,18 @@ int test_key_ecmpids_lists_live_pids() {
     k->filter_id[2] = 9;
     k->pid[2] = 100; // same ECM pid, second filter
     k->pid[3] = 55;  // stale pid in a freed slot
-    ASSERT(get_key_ecmpids(k->id) == "100,101", "live pids listed once each");
+    ASSERT(status_record("keys", k->id).at("ecmpids") == "100,101",
+           "live pids listed once each");
 
     std::ranges::fill(k->filter_id, -1);
-    ASSERT(get_key_ecmpids(k->id).empty(), "no live filters reads empty");
-    ASSERT(get_key_ecmpids(-1).empty(), "invalid key reads empty");
-    ASSERT(get_key_ecmpids(MAX_KEYS).empty(), "out of range key reads empty");
+    ASSERT(status_record("keys", k->id).at("ecmpids") == "",
+           "no live filters reads empty");
+    ASSERT(status_record("keys", -1).is_null(), "invalid key reads empty");
+    ASSERT(status_record("keys", MAX_KEYS).is_null(),
+           "out of range key reads empty");
 
     k->allocated = false;
     return 0;
-}
-
-static std::optional<KeyStatus> read_key_status(int id) {
-    const auto status = collect_key_status();
-    const auto key = std::ranges::find(status, id, &KeyStatus::id);
-    return key == status.end() ? std::nullopt : std::optional{*key};
 }
 
 // Cryptinfo takes CAID/ECM pid from ECM_INFO; reused slots start clean.
@@ -463,8 +457,8 @@ int test_cryptinfo_state_from_ecm_info() {
     int id = keys_add(0, pmt_id);
     ASSERT(id >= 0, "no key for the PMT");
 
-    const auto before = read_key_status(id);
-    ASSERT(before && before->caid == 0, "no ECM_INFO, no CAID yet");
+    const auto before = status_record("keys", id);
+    ASSERT(before.at("caid") == 0, "no ECM_INFO, no CAID yet");
 
     // ECM_INFO: op, key, sid, caid, pid, provid, ecmtime, 4 strings, hops.
     std::array<unsigned char, 128> b{};
@@ -500,19 +494,20 @@ int test_cryptinfo_state_from_ecm_info() {
     s.sock = 0;
     dvbapi_reply(&s);
 
-    const auto status = read_key_status(id);
-    ASSERT(status, "active key status is missing");
-    ASSERT_EQUAL(status->caid, 0x0500, "CAID comes from OSCam");
-    ASSERT_EQUAL(status->info_pid, 1111, "the ECM pid rides with the CAID");
-    ASSERT_EQUAL(status->ecmtime, 120, "ECMTIME still parses");
+    const auto status = status_record("keys", id);
+    ASSERT(status.is_object(), "active key status is missing");
+    ASSERT_EQUAL(status.at("caid").get<int>(), 0x0500, "CAID comes from OSCam");
+    ASSERT_EQUAL(status.at("info_pid").get<int>(), 1111,
+                 "the ECM pid rides with the CAID");
+    ASSERT_EQUAL(status.at("ecmtime").get<int>(), 120, "ECMTIME still parses");
 
     // The slot goes back and comes out again for another channel.
     keys_del(id);
     int again = keys_add(0, pmt_id);
     ASSERT(again >= 0, "no key on reuse");
     SKey *fresh = keys[static_cast<size_t>(again)];
-    const auto reused = read_key_status(again);
-    ASSERT(reused && reused->caid == 0, "stale CAID must not show");
+    const auto reused = status_record("keys", again);
+    ASSERT(reused.at("caid") == 0, "stale CAID must not show");
     ASSERT(fresh->cardsystem[0] == 0 && fresh->reader[0] == 0,
            "stale reader info must not show");
 

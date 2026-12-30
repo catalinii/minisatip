@@ -20,7 +20,7 @@
 
 #include "minisatip.h"
 #include "adapter.h"
-#include "api/status.h"
+#include "api/state_json.h"
 #include "api/variables.h"
 #include "dvb.h"
 #include "pmt.h"
@@ -1585,8 +1585,6 @@ int read_http(sockets *s) {
     std::string_view url_sv = arg[1];
 
     if (url_sv == "/" DESC_XML) {
-        extern int tuner_s2, tuner_t, tuner_c, tuner_t2, tuner_c2, tuner_at,
-            tuner_ac;
         char adapters[400];
         char headers[500];
 

@@ -30,6 +30,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <string>
+#include <string_view>
 #include <sys/socket.h>
 #include <sys/uio.h>
 #include <unistd.h>
@@ -188,15 +189,27 @@ int test_read_http_state_json() {
     auto *saved_adapter = std::exchange(a.back(), &ad);
 
     constexpr std::size_t stream_id = 11;
+    ad.pids[0].pid = 100;
+    ad.pids[0].flags = PID_STATE_ACTIVE;
+    ad.pids[0].sid.insert(static_cast<int>(stream_id));
+    ad.pids[1].pid = 200;
+    ad.pids[1].flags = PID_STATE_ACTIVE;
+    ad.pids[2].pid = 300;
+    ad.pids[2].flags = PID_STATE_NEW;
+    ad.pids[2].sid.insert(static_cast<int>(stream_id));
     const auto saved_stream_count = streams_pool.size();
     streams client{};
     client.enabled = true;
+    client.do_play = 1;
     client.adapter = slot;
     client.rsock_id = -1;
     client.type = STREAM_RTSP_TCP;
     std::ranges::copy("test client", client.useragent);
     streams_pool.extend_to(stream_id + 1);
     auto *saved_stream = streams_pool.slot(stream_id).exchange(&client);
+
+    std::array<char, 1024> sdp{};
+    describe_adapter(static_cast<int>(stream_id), slot, sdp.data(), sdp.size());
     const auto saved_options = opts;
     std::array<char, 64> current{}, running{};
     std::string name(300 * 1024, 'x');
@@ -247,6 +260,7 @@ int test_read_http_state_json() {
     ASSERT(tuner.at("enabled") == 1, "enabled value");
     ASSERT(tuner.at("freq") == 11700, "frequency scale changed");
     ASSERT(tuner.at("name") == ad.adapter_name, "adapter name escaping");
+    ASSERT(tuner.at("pids") == "100,200,300", "adapter lists pending PIDs");
 
     const auto &clients = state.at("streams");
     ASSERT(clients.is_array() && clients.size() == 1,
@@ -256,6 +270,9 @@ int test_read_http_state_json() {
     ASSERT(stream.at("adapter") == slot, "stream association");
     ASSERT(stream.at("proto") == "RTP/TCP", "stream protocol");
     ASSERT(stream.at("useragent") == "test client", "stream user agent");
+    ASSERT(stream.at("pids") == "100", "stream lists only its active PIDs");
+    ASSERT(std::string_view{sdp.data()}.ends_with(";pids=100"),
+           "RTSP describes the same stream PIDs");
     return 0;
 }
 
