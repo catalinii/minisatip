@@ -289,16 +289,16 @@ int test_read_http_bandwidth_json() {
         return 1;
     }
 
-    auto &live = bandwidth_counters.live;
-    live.sent_bytes = 2'053'248;
-    live.dmx_bytes = 8'447;
-    live.total_bytes = 0;
-    live.buffered_bytes = 4'294'967'313;
-    live.dropped_bytes = 4'294'967'314;
-    live.read_time_us = 12'500;
-    live.reads = 4;
-    live.writes = 4'294'967'295U;
-    live.failed_writes = 2;
+    auto &counters = bandwidth_counters;
+    counters.sent_bytes = 2'053'248;
+    counters.dmx_bytes = 8'447;
+    counters.total_bytes = 0;
+    counters.buffered_bytes = 4'294'967'313;
+    counters.dropped_bytes = 4'294'967'314;
+    counters.read_time_us = 12'500;
+    counters.read_calls = 4;
+    counters.write_calls = 4'294'967'295U;
+    counters.failed_write_calls = 2;
 
     extern std::int64_t init_tick;
     (void)getTick();
@@ -308,7 +308,7 @@ int test_read_http_bandwidth_json() {
     calculate_bw(&timer);
     init_tick = saved_tick;
     const bool interval_drained =
-        live.sent_bytes.load() == 0 && live.writes.load() == 0;
+        counters.sent_bytes.load() == 0 && counters.write_calls.load() == 0;
 
     auto *socket = get_sockets(id);
     std::string request = "POST /bandwidth.json HTTP/1.0\r\n"

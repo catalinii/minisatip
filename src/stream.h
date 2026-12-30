@@ -6,7 +6,6 @@
 #include <atomic>
 #include <cstdint>
 #include <mutex>
-#include <nlohmann/json_fwd.hpp>
 #include <string>
 #include <sys/socket.h>
 
@@ -120,29 +119,26 @@ static inline streams *get_sid_nw(int i) {
 }
 
 struct Counters {
+    // Raw counts used to calculate bandwidth.
+    std::atomic<std::int64_t> sent_bytes{}, dmx_bytes{}, total_bytes{};
+    std::atomic<std::int64_t> buffered_bytes{}, dropped_bytes{}, read_time_us{};
+    std::atomic<std::uint32_t> read_calls{}, write_calls{},
+        failed_write_calls{};
+
+    // Values reported by /bandwidth.json.
     std::atomic<std::int64_t> bw{}, dmx{}, tbw{}, ns_read{}, tt{}, buffered{},
         dropped{};
     std::atomic<std::uint32_t> reads{}, writes{}, fwrites{};
-};
 
-struct BandwidthSampler {
-    struct Values {
-        std::atomic<std::int64_t> sent_bytes{}, dmx_bytes{}, total_bytes{};
-        std::atomic<std::int64_t> buffered_bytes{}, dropped_bytes{},
-            read_time_us{};
-        std::atomic<std::uint32_t> reads{}, writes{}, failed_writes{};
-    };
-
-    Values live{};
-    void sample(std::int64_t now);
-    nlohmann::json json_sample() const;
+    void publish_interval(std::int64_t now);
 
   private:
+    friend std::string get_json_bandwidth();
+
     std::int64_t last_update{};
-    mutable std::mutex sample_mutex;
-    Counters published{};
+    std::mutex published_mutex;
 };
 
-extern BandwidthSampler bandwidth_counters;
+extern Counters bandwidth_counters;
 
 #endif

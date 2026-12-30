@@ -323,11 +323,11 @@ std::string get_json_state() {
     return state.dump(-1, ' ', false, json::error_handler_t::replace);
 }
 
-nlohmann::json BandwidthSampler::json_sample() const {
-    std::lock_guard lock(sample_mutex);
-    return published;
-}
-
 std::string get_json_bandwidth() {
-    return bandwidth_counters.json_sample().dump();
+    json state;
+    {
+        std::lock_guard lock(bandwidth_counters.published_mutex);
+        state = bandwidth_counters;
+    }
+    return state.dump();
 }

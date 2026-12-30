@@ -319,30 +319,31 @@ int test_flush_stream_srt_accounts_bw() {
 
     mock_srt_fail = 0;
     mock_srt_calls = 0;
-    const auto &live = bandwidth_counters.live;
-    const auto bw0 = live.sent_bytes.load();
-    const auto w0 = live.writes.load();
+    const auto &counters = bandwidth_counters;
+    const auto bw0 = counters.sent_bytes.load();
+    const auto w0 = counters.write_calls.load();
     uint32_t sb0 = sid->sb, sp0 = sid->sp;
 
     int rv = flush_stream(sid, iov, 1, 0);
     ASSERT(rv == (int)sizeof(buf), "SRT flush_stream should return sent bytes");
     ASSERT(mock_srt_calls > 1, "expected chunked srt_send calls");
-    ASSERT(live.sent_bytes.load() ==
+    ASSERT(counters.sent_bytes.load() ==
                bw0 + static_cast<std::int64_t>(sizeof(buf)),
            "bw not updated for SRT send");
-    ASSERT(live.writes.load() == w0 + 1, "writes not updated for SRT send");
+    ASSERT(counters.write_calls.load() == w0 + 1,
+           "writes not updated for SRT send");
     ASSERT(sid->sb == sb0 + sizeof(buf), "stream sb not updated");
     ASSERT(sid->sp == sp0 + 1, "stream sp not updated");
 
     mock_srt_fail = 1;
-    const auto bw1 = live.sent_bytes.load();
-    const auto fw1 = live.failed_writes.load();
+    const auto bw1 = counters.sent_bytes.load();
+    const auto fw1 = counters.failed_write_calls.load();
     sid->timeout = 0;
     rv = flush_stream(sid, iov, 1, 0);
     ASSERT(sid->timeout == 1, "timeout not set on SRT send failure");
-    ASSERT(live.failed_writes.load() == fw1 + 1,
+    ASSERT(counters.failed_write_calls.load() == fw1 + 1,
            "failed_writes not updated on SRT failure");
-    ASSERT(live.sent_bytes.load() == bw1,
+    ASSERT(counters.sent_bytes.load() == bw1,
            "bw should not change on failed SRT send");
     mock_srt_fail = 0;
     return 0;

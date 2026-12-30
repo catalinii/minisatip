@@ -695,7 +695,7 @@ close_streams_for_adapter(int ad, int except) {
     return 0;
 }
 
-BandwidthSampler bandwidth_counters;
+Counters bandwidth_counters;
 
 uint64_t last_sd;
 
@@ -856,12 +856,12 @@ int flush_stream(streams *sid, struct iovec *iov, int iiov, int64_t ctime) {
             }
         }
         if (rv > 0) {
-            bandwidth_counters.live.sent_bytes.fetch_add(
-                rv, std::memory_order_relaxed);
-            bandwidth_counters.live.writes.fetch_add(1,
+            bandwidth_counters.sent_bytes.fetch_add(rv,
+                                                    std::memory_order_relaxed);
+            bandwidth_counters.write_calls.fetch_add(1,
                                                      std::memory_order_relaxed);
         } else if (srt_failed) {
-            bandwidth_counters.live.failed_writes.fetch_add(
+            bandwidth_counters.failed_write_calls.fetch_add(
                 1, std::memory_order_relaxed);
         }
     } else
@@ -1215,8 +1215,7 @@ int process_dmx(sockets *s) {
     ad->rlen = rlen;
     stime = getTickUs();
     if (ad->type != ADAPTER_CI)
-        bandwidth_counters.live.dmx_bytes.fetch_add(rlen,
-                                                    std::memory_order_relaxed);
+        bandwidth_counters.dmx_bytes.fetch_add(rlen, std::memory_order_relaxed);
 
     LOGM("process_dmx start called for adapter %d -> %d out of %d bytes "
          "read, "
@@ -1237,9 +1236,9 @@ int process_dmx(sockets *s) {
         if (sid->adapter == ad->id)
             process_packets_for_stream(sid, ad);
 
-    bandwidth_counters.live.read_time_us.fetch_add(getTickUs() - stime,
-                                                   std::memory_order_relaxed);
-    bandwidth_counters.live.reads.fetch_add(1, std::memory_order_relaxed);
+    bandwidth_counters.read_time_us.fetch_add(getTickUs() - stime,
+                                              std::memory_order_relaxed);
+    bandwidth_counters.read_calls.fetch_add(1, std::memory_order_relaxed);
     s->rlen = 0;
     //      if(!found)LOG("pid not found = %d -> 1:%d 2:%d
     //      1&1f=%d",pid,s->buf[1],s->buf[2],s->buf[1]&0x1f); LOG("done send
@@ -1334,7 +1333,7 @@ int read_dmx(sockets *s) {
 #undef DEFAULT_LOG
 #define DEFAULT_LOG LOG_STREAM
 
-void BandwidthSampler::sample(std::int64_t now) {
+void Counters::publish_interval(std::int64_t now) {
     if (last_update > now)
         last_update = now;
     if (now - last_update <= 1000)
@@ -1342,49 +1341,50 @@ void BandwidthSampler::sample(std::int64_t now) {
 
     last_update = now;
     constexpr auto order = std::memory_order_relaxed;
-    const auto sent = live.sent_bytes.exchange(0, order);
-    const auto dmx = live.dmx_bytes.exchange(0, order);
-    const auto total = (live.total_bytes += sent);
-    const auto read_time = live.read_time_us.exchange(0, order);
-    const auto reads = std::max(live.reads.exchange(0, order), 1U);
-    const auto writes = live.writes.exchange(0, order);
-    const auto failed_writes = live.failed_writes.exchange(0, order);
-    const auto buffered = live.buffered_bytes.exchange(0, order);
-    const auto dropped = live.dropped_bytes.exchange(0, order);
-    if (sent <= 2000 && dmx <= 2000)
+    const auto sent = sent_bytes.exchange(0, order);
+    const auto dmx_read = dmx_bytes.exchange(0, order);
+    const auto total = (total_bytes += sent);
+    const auto read_time = read_time_us.exchange(0, order);
+    const auto read_count = std::max(read_calls.exchange(0, order), 1U);
+    const auto write_count = write_calls.exchange(0, order);
+    const auto failed_writes = failed_write_calls.exchange(0, order);
+    const auto interval_buffered = buffered_bytes.exchange(0, order);
+    const auto interval_dropped = dropped_bytes.exchange(0, order);
+    if (sent <= 2000 && dmx_read <= 2000)
         return;
 
     // Keep the total bandwidth scale used by the status API.
     constexpr std::int64_t total_divisor = 1024576;
     const auto sent_kib = sent / 1024;
-    const auto dmx_kib = dmx / 1024;
-    const auto read_average = read_time / reads;
+    const auto dmx_kib = dmx_read / 1024;
+    const auto read_average = read_time / read_count;
     const auto read_time_ms = read_time / 1000;
     {
-        std::lock_guard lock(sample_mutex);
-        published.bw.store(sent_kib, order);
-        published.dmx.store(dmx_kib, order);
-        published.tbw.store(total / total_divisor, order);
-        published.ns_read.store(read_average, order);
-        published.tt.store(read_time_ms, order);
-        published.buffered.store(buffered, order);
-        published.dropped.store(dropped, order);
-        published.reads.store(reads, order);
-        published.writes.store(writes, order);
-        published.fwrites.store(failed_writes, order);
+        std::lock_guard lock(published_mutex);
+        bw.store(sent_kib, order);
+        dmx.store(dmx_kib, order);
+        tbw.store(total / total_divisor, order);
+        ns_read.store(read_average, order);
+        tt.store(read_time_ms, order);
+        buffered.store(interval_buffered, order);
+        dropped.store(interval_dropped, order);
+        reads.store(read_count, order);
+        writes.store(write_count, order);
+        fwrites.store(failed_writes, order);
     }
     LOG("BW %jd KB/s, DMX %jd KB/s, Buffered %.1f MB, Dropped: "
         "%.1f MB, ns/read %jd, r: %u, w: %u fw: %u, tt: %jd ms, memory "
         "%jd MB",
-        sent_kib, dmx_kib, static_cast<double>(buffered) / 1048576,
-        static_cast<double>(dropped) / 1048576, read_average, reads, writes,
-        failed_writes, read_time_ms, get_allocated_memory() / 1048576);
+        sent_kib, dmx_kib, static_cast<double>(interval_buffered) / 1048576,
+        static_cast<double>(interval_dropped) / 1048576, read_average,
+        read_count, write_count, failed_writes, read_time_ms,
+        get_allocated_memory() / 1048576);
 }
 
 int calculate_bw(sockets *s) {
     const auto now = getTick();
     s->rtime = now;
-    bandwidth_counters.sample(now);
+    bandwidth_counters.publish_interval(now);
     join_exited_threads();
     return 0;
 }

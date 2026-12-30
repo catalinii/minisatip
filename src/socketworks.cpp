@@ -1330,14 +1330,13 @@ int my_writev(sockets *s, struct iovec *iov, int iiov) {
         stime = getTick() - stime;
 
     if (rv > 0) {
-        bandwidth_counters.live.sent_bytes.fetch_add(rv,
-                                                     std::memory_order_relaxed);
-        bandwidth_counters.live.writes.fetch_add(1, std::memory_order_relaxed);
+        bandwidth_counters.sent_bytes.fetch_add(rv, std::memory_order_relaxed);
+        bandwidth_counters.write_calls.fetch_add(1, std::memory_order_relaxed);
     }
 
     if (rv != len) {
         if (rv <= 0)
-            bandwidth_counters.live.failed_writes.fetch_add(
+            bandwidth_counters.failed_write_calls.fetch_add(
                 1, std::memory_order_relaxed);
         DEBUGM("writev handle %d, iiov %d, len %d, rv %d, errno %d", s->sock,
                iiov, len, rv, _errno);
@@ -1510,8 +1509,8 @@ int sockets_writev_prio(int sock_id, struct iovec *iov, int iovcnt,
                 s->id, len - offset, s->overflow / 1048576.0, len, offset, rv,
                 fifo_available(&s->fifo));
         s->overflow += len - offset;
-        bandwidth_counters.live.dropped_bytes.fetch_add(
-            len - offset, std::memory_order_relaxed);
+        bandwidth_counters.dropped_bytes.fetch_add(len - offset,
+                                                   std::memory_order_relaxed);
 
         return 0;
     }
@@ -1521,8 +1520,8 @@ int sockets_writev_prio(int sock_id, struct iovec *iov, int iovcnt,
     LOGM("got %d bytes, offset %d, rv %d, buffered %d bytes - used %zu", len,
          offset, rv, copied, fifo_used(&s->fifo));
     s->buffered_bytes += copied;
-    bandwidth_counters.live.buffered_bytes.fetch_add(copied,
-                                                     std::memory_order_relaxed);
+    bandwidth_counters.buffered_bytes.fetch_add(copied,
+                                                std::memory_order_relaxed);
     return offset;
 }
 
