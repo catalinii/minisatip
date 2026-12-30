@@ -28,6 +28,7 @@
 #include <sys/types.h>
 #include <time.h>
 #include <unistd.h>
+#include <vector>
 // #include <linux/ioctl.h>
 
 #include <sys/ioctl.h>
@@ -1091,6 +1092,95 @@ int update_pids(int aid) {
             ad->pids[i].cc_err2 = 0;
             ad->pids[i].dec_err = 0;
         }
+
+#ifndef DISABLE_PMT
+    // Migrate active PES/TS PIDs to a PSI section filter once a filter or
+    // active PMT ECM entry matches, avoiding Broadcom recpump stalls.
+    if (ad->type == ADAPTER_DVB &&
+        opts.use_demux_device >= USE_PES_FILTERS_AND_DVR && ad->del_filters &&
+        ad->set_pid) {
+        for (i = 0; i < MAX_PIDS; i++) {
+            SPid *p = &ad->pids[i];
+            if (p->flags != PID_STATE_ACTIVE || p->fd <= 0 || p->sock >= 0 ||
+                p->pid >= 8192)
+                continue;
+            if (p->filter < 0 && !pmt_is_ecm_pid(ad, p->pid))
+                continue;
+            std::vector<SPid *> demux_siblings;
+            bool sibling_del_failed = false;
+            if (opts.use_demux_device == USE_PES_FILTERS_AND_DEMUX &&
+                p->fd == ad->dvr && p->pid == ad->demux_pes_pid &&
+                ad->active_demux_pids > 1) {
+                for (int j = 0; j < MAX_PIDS; j++) {
+                    SPid *q = &ad->pids[j];
+                    if (q != p && q->flags == PID_STATE_ACTIVE &&
+                        q->fd == ad->dvr && q->sock < 0 && q->pid < 8192) {
+                        if (ad->del_filters(ad, q->fd, q->pid)) {
+                            LOG0("failed to remove sibling pid %d during PSI "
+                                 "migration",
+                                 q->pid);
+                            sibling_del_failed = true;
+                            rv = 1;
+                            break;
+                        }
+                        demux_siblings.push_back(q);
+                    }
+                }
+            }
+            int del_rv = 0;
+            // Only remove primary if draining siblings freed the primary slot.
+            if (sibling_del_failed ||
+                (opts.use_demux_device == USE_PES_FILTERS_AND_DEMUX &&
+                 p->fd == ad->dvr && p->pid == ad->demux_pes_pid &&
+                 ad->active_demux_pids > 1)) {
+                del_rv = -1;
+                rv = 1;
+            } else {
+                LOG("Migrating active PID %d on adapter %d to PSI section "
+                    "filter (filter %d)",
+                    p->pid, ad->id, p->filter);
+                del_rv = ad->del_filters(ad, p->fd, p->pid);
+                if (del_rv) {
+                    LOG0("failed to remove pid %d during PSI migration",
+                         p->pid);
+                    rv = 1;
+                }
+            }
+            for (SPid *q : demux_siblings) {
+                int q_fd = ad->set_pid(ad, q->pid);
+                if (q_fd < 0) {
+                    LOG0("failed to restore pid %d after PSI migration",
+                         q->pid);
+                    q->fd = 0;
+                    q->flags = PID_STATE_NEW;
+                    if (ad->active_pids > 0)
+                        ad->active_pids--;
+                    ad->update_pending = true;
+                    rv = 1;
+                } else {
+                    q->fd = q_fd;
+                }
+            }
+            if (del_rv) {
+                ad->update_pending = true;
+                continue;
+            }
+            int new_fd = ad->set_pid(ad, p->pid);
+            if (new_fd < 0) {
+                LOG0("failed to set PSI filter for pid %d on adapter %d",
+                     p->pid, ad->id);
+                p->fd = 0;
+                p->flags = PID_STATE_NEW;
+                if (ad->active_pids > 0)
+                    ad->active_pids--;
+                ad->update_pending = true;
+                rv = 1;
+            } else {
+                p->fd = new_fd;
+            }
+        }
+    }
+#endif
 
     ad->pids_updates++;
     sort_pids(ad->id);
