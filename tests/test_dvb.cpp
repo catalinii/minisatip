@@ -64,7 +64,8 @@ extern void dvb_merge_frontend_systems(fe_delivery_system_t *systems,
 extern void dvb_probe_shared_frontends(adapter *ad, int aid,
                                        dvb_frontend_probe_fn probe);
 extern int dvb_select_frontend(adapter *ad, fe_delivery_system_t sys,
-                               dvb_frontend_open_fn open_fe);
+                               dvb_frontend_open_fn open_fe,
+                               dvb_frontend_probe_fn probe);
 extern int dvb_open_device(adapter *ad);
 extern int dvb_close(adapter *ad);
 extern int dvb_open_frontends(adapter *ad, dvb_frontend_open_fn open_fe);
@@ -248,7 +249,7 @@ int test_shared_frontend_select() {
     ad.fe = -1;
     ad.active_frontend = -1;
     mock_open_state = {};
-    ASSERT_EQUAL(dvb_select_frontend(&ad, dvbt2, mock_open_frontend), 0,
+    ASSERT_EQUAL(dvb_select_frontend(&ad, dvbt2, mock_open_frontend, mock_probe_frontend), 0,
                  "not-open adapter returns 0 so dvb_tune fails via fd check");
     ASSERT_EQUAL(mock_open_state.calls, 0, "not-open guard opens no fd");
 
@@ -260,14 +261,14 @@ int test_shared_frontend_select() {
     ad.fe = ad.dvb_frontends[0].fd;
     ad.active_frontend = 0;
     ad.tp.freq = 11362000;
-    ASSERT_EQUAL(dvb_select_frontend(&ad, SYS_DVBS2, mock_open_frontend), 0,
+    ASSERT_EQUAL(dvb_select_frontend(&ad, SYS_DVBS2, mock_open_frontend, mock_probe_frontend), 0,
                  "already on matching frontend is a no-op");
-    ASSERT_EQUAL(dvb_select_frontend(&ad, SYS_UNDEFINED, mock_open_frontend), 0,
+    ASSERT_EQUAL(dvb_select_frontend(&ad, SYS_UNDEFINED, mock_open_frontend, mock_probe_frontend), 0,
                  "SYS_UNDEFINED keeps current frontend");
     ASSERT_EQUAL(mock_open_state.calls, 0, "no-op selection opens no fd");
 
     // Unsupported delivery system returns -1 and clears tp.freq.
-    ASSERT_EQUAL(dvb_select_frontend(&ad, SYS_ATSC, mock_open_frontend), -1,
+    ASSERT_EQUAL(dvb_select_frontend(&ad, SYS_ATSC, mock_open_frontend, mock_probe_frontend), -1,
                  "unsupported delsys returns -1");
     ASSERT(ad.tp.freq.value_or(-1) == 0 && ad.active_frontend == 0 &&
                ad.fe == ad.dvb_frontends[0].fd,
@@ -277,7 +278,7 @@ int test_shared_frontend_select() {
     ad.old_diseqc = 1;
     ad.old_hiband = 1;
     ad.old_pol = 2;
-    ASSERT_EQUAL(dvb_select_frontend(&ad, dvbt2, mock_open_frontend), 0,
+    ASSERT_EQUAL(dvb_select_frontend(&ad, dvbt2, mock_open_frontend, mock_probe_frontend), 0,
                  "switch from fe0 to fe1 succeeds");
     ASSERT(ad.active_frontend == 1 && ad.fe == ad.dvb_frontends[1].fd &&
                ad.dmx_source == -1 && ad.old_diseqc == 1 &&
@@ -287,7 +288,7 @@ int test_shared_frontend_select() {
 
     // Switch 1 -> 0 with dmx_source >= 0 updates dmx_source to target.
     ad.dmx_source = 1;
-    ASSERT_EQUAL(dvb_select_frontend(&ad, SYS_DVBS, mock_open_frontend), 0,
+    ASSERT_EQUAL(dvb_select_frontend(&ad, SYS_DVBS, mock_open_frontend, mock_probe_frontend), 0,
                  "switch back to fe0 succeeds");
     ASSERT(ad.active_frontend == 0 && ad.fe == ad.dvb_frontends[0].fd &&
                ad.dmx_source == 0 && mock_open_state.calls == 0,
@@ -299,7 +300,7 @@ int test_shared_frontend_select() {
     ad.tp.freq = 474000;
     ad.dmx_source = 0;
     mock_open_state = {};
-    ASSERT_EQUAL(dvb_select_frontend(&ad, dvbt2, mock_open_frontend), 0,
+    ASSERT_EQUAL(dvb_select_frontend(&ad, dvbt2, mock_open_frontend, mock_probe_frontend), 0,
                  "fallback switch to unheld fe1 succeeds");
     ASSERT(ad.active_frontend == 1 && ad.fe == ad.dvb_frontends[1].fd &&
                ad.fe >= 0 && ad.dvb_frontends[0].fd == -1 &&
@@ -314,7 +315,7 @@ int test_shared_frontend_select() {
     ad.tp.freq = 474000;
     ad.force_close = 0;
     mock_open_state = {0, true, false, ""};
-    ASSERT_EQUAL(dvb_select_frontend(&ad, SYS_DVBS, mock_open_frontend), -1,
+    ASSERT_EQUAL(dvb_select_frontend(&ad, SYS_DVBS, mock_open_frontend, mock_probe_frontend), -1,
                  "single open failure returns -1");
     ASSERT(ad.fe >= 0 && ad.fe == ad.dvb_frontends[1].fd &&
                ad.active_frontend == 1 && mock_open_state.calls == 2 &&
@@ -324,7 +325,7 @@ int test_shared_frontend_select() {
     // Double failure: both target and previous fail -> request_adapter_close.
     ad.tp.freq = 474000;
     mock_open_state = {0, true, true, ""};
-    ASSERT_EQUAL(dvb_select_frontend(&ad, SYS_DVBS, mock_open_frontend), -1,
+    ASSERT_EQUAL(dvb_select_frontend(&ad, SYS_DVBS, mock_open_frontend, mock_probe_frontend), -1,
                  "double open failure returns -1");
     ASSERT(ad.fe == -1 && ad.active_frontend == -1 &&
                ad.dvb_frontends[0].fd == -1 && ad.dvb_frontends[1].fd == -1 &&
@@ -340,7 +341,7 @@ int test_shared_frontend_select() {
     ad.tp.freq = 474000;
     ad.force_close = 0;
     mock_open_state = {0, false, true, ""};
-    ASSERT_EQUAL(dvb_select_frontend(&ad, dvbt2, mock_open_frontend), -1,
+    ASSERT_EQUAL(dvb_select_frontend(&ad, dvbt2, mock_open_frontend, mock_probe_frontend), -1,
                  "failure with previous==-1 returns -1");
     ASSERT(mock_open_state.calls == 1 && ad.fe == -1 &&
                ad.dvb_frontends[0].fd == -1 && ad.active_frontend == -1 &&
@@ -356,7 +357,7 @@ int test_shared_frontend_select() {
     single.active_frontend = 0;
     single.tp.freq = 474000;
     mock_open_state = {};
-    ASSERT_EQUAL(dvb_select_frontend(&single, SYS_ATSC, mock_open_frontend), 0,
+    ASSERT_EQUAL(dvb_select_frontend(&single, SYS_ATSC, mock_open_frontend, mock_probe_frontend), 0,
                  "single-frontend adapter bypasses frontend selection");
     ASSERT(mock_open_state.calls == 0 && single.tp.freq.value_or(0) == 474000,
            "single-frontend guard skips selection without clearing tp.freq");
@@ -415,6 +416,82 @@ int test_shared_frontend_select() {
     ASSERT(ad.fe == -1 && ad.dvr == -1 && ad.active_frontend == -1 &&
                ad.dvb_frontends[0].fd == -1 && ad.dvb_frontends[1].fd == -1,
            "failed dvb_open_device resets fds and active_frontend");
+    return 0;
+}
+
+int test_shared_frontend_select_learns_unprobed() {
+    constexpr auto dvbt2 = static_cast<fe_delivery_system_t>(SYS_DVBT2);
+    adapter ad = {};
+    ad.dmx = -1;
+    ad.id = 0;
+    ad.pa = 99;
+    ad.fn = 0;
+    ad.sock = -1;
+    ad.dvb_frontends = {{0, {{SYS_DVBS, SYS_DVBS2}}}, {1, {{}}}};
+    ad.sys[0] = SYS_DVBS;
+    ad.sys[1] = SYS_DVBS2;
+    ad.dvb_frontends[0].fd = open("/dev/null", O_RDWR);
+    ASSERT(ad.dvb_frontends[0].fd >= 0, "need stand-in primary fd");
+    ad.fe = ad.dvb_frontends[0].fd;
+    ad.active_frontend = 0;
+    ad.tp.freq = 474000;
+
+    // Unprobed unheld fe1 is learned on demand, merged, then selected.
+    mock_probe_state = {false, false, 0, 0};
+    mock_open_state = {};
+    ASSERT_EQUAL(
+        dvb_select_frontend(&ad, dvbt2, mock_open_frontend, mock_probe_frontend),
+        0, "select learns unprobed frontend then switches to it");
+    ASSERT(mock_probe_state.fe1_calls == 1 && ad.active_frontend == 1 &&
+               ad.fe == ad.dvb_frontends[1].fd && ad.fe >= 0 &&
+               ad.sys[2] == SYS_DVBT && ad.sys[3] == dvbt2,
+           "learned frontend systems merge into ad->sys before switching");
+    ASSERT_EQUAL(dvb_close(&ad), 0, "close after learned switch");
+
+    // With a manual preset the frontend is learned but ad->sys is untouched.
+    adapter preset = {};
+    preset.dmx = -1;
+    preset.pa = 99;
+    preset.fn = 0;
+    preset.sock = -1;
+    preset.manual_sys = true;
+    preset.sys[0] = SYS_DVBS2;
+    preset.dvb_frontends = {{0, {{SYS_DVBS, SYS_DVBS2}}}, {1, {{}}}};
+    preset.dvb_frontends[0].fd = open("/dev/null", O_RDWR);
+    ASSERT(preset.dvb_frontends[0].fd >= 0, "need stand-in preset primary fd");
+    preset.fe = preset.dvb_frontends[0].fd;
+    preset.active_frontend = 0;
+    mock_probe_state = {false, false, 0, 0};
+    mock_open_state = {};
+    ASSERT_EQUAL(dvb_select_frontend(&preset, dvbt2, mock_open_frontend,
+                                     mock_probe_frontend),
+                 0, "select learns unprobed frontend under manual preset");
+    ASSERT(preset.sys[0] == SYS_DVBS2 && preset.sys[1] == SYS_UNDEFINED &&
+               preset.dvb_frontends[1].sys[0] == SYS_DVBT,
+           "manual preset keeps ad->sys while learning frontend systems");
+    ASSERT_EQUAL(dvb_close(&preset), 0, "close after preset learned switch");
+
+    // Probe still fails (busy): selection reports no frontend as before.
+    adapter busy = {};
+    busy.dmx = -1;
+    busy.pa = 99;
+    busy.fn = 0;
+    busy.sock = -1;
+    busy.dvb_frontends = {{0, {{SYS_DVBS, SYS_DVBS2}}}, {1, {{}}}};
+    busy.dvb_frontends[0].fd = open("/dev/null", O_RDWR);
+    ASSERT(busy.dvb_frontends[0].fd >= 0, "need stand-in busy primary fd");
+    busy.fe = busy.dvb_frontends[0].fd;
+    busy.active_frontend = 0;
+    busy.tp.freq = 474000;
+    mock_probe_state = {false, true, 0, 0};
+    mock_open_state = {};
+    ASSERT_EQUAL(
+        dvb_select_frontend(&busy, dvbt2, mock_open_frontend, mock_probe_frontend),
+        -1, "select still fails when unprobed frontend stays busy");
+    ASSERT(busy.active_frontend == 0 && busy.fe == busy.dvb_frontends[0].fd &&
+               busy.tp.freq.value_or(-1) == 0,
+           "failed learn keeps primary frontend and clears tp.freq");
+    ASSERT_EQUAL(dvb_close(&busy), 0, "close after failed learn");
     return 0;
 }
 
@@ -1597,6 +1674,8 @@ int main() {
               "test shared frontend selection guards and failure recovery");
     TEST_FUNC(test_dvb_open_frontends_partial_failure(),
               "test dvb_open_frontends opens all and cleans up on failure");
+    TEST_FUNC(test_shared_frontend_select_learns_unprobed(),
+              "test frontend selection learns unprobed frontends on demand");
     TEST_FUNC(test_detect_dvb_parameters_pids_bounds(),
               "test detect_dvb_parameters drops out-of-range pids");
     TEST_FUNC(test_detect_dvb_parameters_numeric_bounds(),

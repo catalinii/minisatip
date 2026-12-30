@@ -26,6 +26,9 @@ review against `master`, use `git diff master...HEAD`.
   gap. A failing test on the head alone does not establish causation.
 - On re-review, check the current head against its merge base. Use the
   previous head to verify fixes and refresh the comparison after a rebase.
+- For stacked PRs, check `git log base --not HEAD` for drift from the
+  base and review the interaction with missing commits before
+  approving the top commit.
 
 In PR #1614, `-d 0:1-0 -k` worked on base `ce3e06f` and failed on
 head `31f8ea2` because the adapter copied the default before `-k`
@@ -60,6 +63,8 @@ for every build. The `CXX23` option controls stack traces.
   verifier.
 - Scale the number and diversity of reviewers to the request,
   then stop on evidence state or an explicit caller or runtime boundary.
+- Batch remaining review angles into one run when runs are token-heavy;
+  do builds and tests directly instead of one run per angle.
 - A fixed batch count never proves completion.
 - Stopping below the sized minimum on a caller or runtime boundary
   is partial coverage. Apply the verdict limit in Report format.
@@ -86,6 +91,11 @@ for every build. The `CXX23` option controls stack traces.
 - Give the verifier a concrete way to disprove each material claim.
   Retain only claims that survive counterevidence. Mark unavailable
   or invalid verdicts unresolved.
+- Verify each Major finding against the code before posting: check what
+  the cited flag actually gates before claiming a permanent effect.
+- When model output is clipped, reconstruct the lead finding from the
+  cited code (getters, callers, init paths) rather than re-running;
+  verify the claimed path is reachable.
 - For behavior, abuse resistance, and a reported failure, use separate
   correctness, security, and reproduction lenses,
   each with a distinct falsification target.
@@ -141,6 +151,15 @@ that the change introduced the problem.
   Test repeated options with a shorter second list.
 - Key caches on the settings actually applied. Normalize defaults the
   same way in tuning, comparison and lookup. Test cold and warm tunes.
+- Config-derived flags must survive rediscovery re-add (an XML path
+  re-adding servers with a flag hard-coded off loses the setting);
+  display changes need discriminating tests too.
+- Snapshot-at-alloc is behavior-preserving only when the snapshotted
+  opts are written once at startup parse; verify all readers switched
+  (zero remnants of the old flag) before approving.
+- Rebut automated findings against the code before accepting. Open-time
+  gap-fill that never merges into the dispatch state leaves it
+  understated after a boot-time `EBUSY`.
 
 ### Recovery and subscriptions
 
@@ -152,6 +171,9 @@ that the change introduced the problem.
 - When a table changes, reconcile derived subscriptions even for running
   services. Test PID replacement with no other changes and preserve
   explicit requests and shared PIDs.
+- Reconcile deferred-validity flags when cleared: filters installed
+  while stale are never reclassified when install is sync and parsing
+  is async, so check install-vs-clear ordering for state-gated routing.
 - Check the result of a retry after freeing slots. A full table can
   still leave a batch incomplete even when some entries were added.
 - Check every step of a PID migration, including removal and restoration
@@ -174,6 +196,13 @@ that the change introduced the problem.
   logging and status paths. Snapshot related fields together.
 - Drain atomic counters with exchange so concurrent increments survive
   sampling. A separate read and reset can lose increments.
+- When a change adds locking around shared state, check every reader
+  of that state for unlocked reads of the same class. Snapshot
+  discipline is hygiene, not safety, where a bounds check already
+  makes stale reads memory-safe.
+- When a patch adds a fifo/counter pair, verify the destructor path
+  decrements the new counter; audit sibling readers of the same class
+  for unlocked access.
 - Check the lifetime of borrowed data and pooled objects across reuse.
   Value-initialize temporaries with owning destructors. Restore test
   globals before stack objects go out of scope.
@@ -200,6 +229,11 @@ that the change introduced the problem.
 - Enforce the C++23 rules above and the two-line comment limit in AGENTS.md.
 - Verify tests cover both changed and preserved behavior. Check for
   weakened assertions and skipped tests.
+- Discriminate each new regression test before approving: a test that
+  passes with and without the fix guards nothing (verified by a
+  reverse-apply probe).
+- When an option moves from global opts onto the device, drop the dead
+  resets in tests the diff already touches.
 
 ## Report format (adapted for agent reporting)
 

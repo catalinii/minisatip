@@ -950,13 +950,31 @@ int dvb_open_frontends(adapter *ad,
 }
 
 int dvb_select_frontend(adapter *ad, fe_delivery_system_t sys,
-                        dvb_frontend_open_fn open_fe = open_dvb_frontend) {
+                        dvb_frontend_open_fn open_fe = open_dvb_frontend,
+                        dvb_frontend_probe_fn probe = dvb_probe_frontend) {
     if (ad->dvb_frontends.size() < 2)
         return 0;
     if (ad->fe < 0)
         return 0; // not open: dvb_tune fails via its fd_frontend check
     int target =
         dvb_frontend_for_system(ad->dvb_frontends, ad->active_frontend, sys);
+    if (target < 0) {
+        // Learn from frontends never probed (e.g. busy at open) and retry.
+        bool learned = false;
+        for (auto &frontend : ad->dvb_frontends) {
+            if (frontend.fd >= 0 || frontend.sys[0] != SYS_UNDEFINED)
+                continue;
+            probe(ad->id, ad, frontend);
+            if (frontend.sys[0] == SYS_UNDEFINED)
+                continue;
+            learned = true;
+            if (!ad->manual_sys)
+                dvb_merge_frontend_systems(ad->sys, frontend);
+        }
+        if (learned)
+            target = dvb_frontend_for_system(ad->dvb_frontends,
+                                             ad->active_frontend, sys);
+    }
     if (target < 0) {
         LOG("No frontend on adapter %d reports delivery system %d", ad->pa,
             sys);
