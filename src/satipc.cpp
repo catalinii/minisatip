@@ -87,6 +87,8 @@ extern const char *fe_delsys[];
 int satip_post_init(adapter *ad);
 void satipc_close_rtsp_socket(adapter *ad, satipc *sip);
 int satipc_open_rtsp_socket(adapter *ad, satipc *sip, bool is_init);
+constexpr int kMaxPendingReconnects = 5;
+constexpr int kPendingReconnectDelayMs = 1000;
 
 #define DEFAULT_LOG LOG_SATIPC
 
@@ -204,6 +206,8 @@ int satipc_handle_setup(adapter *ad, satipc *sip, char *buf) {
         safe_strncpy(sip->session, sess_str.c_str());
         if (sip->stream_id == -1)
             sip->stream_id = parse_int(sid);
+        sip->pending_reconnects = 0;
+        sip->last_setup_reject = 0;
         LOG("satipc: session set for adapter %d to %s with stream_id %d",
             ad->id, sip->session, sip->stream_id);
     }
@@ -316,11 +320,13 @@ int satipc_reply(sockets *s) {
             // retry like a session loss, unless we gave up (#904)
             if (ad->err) {
                 sip->state = SATIP_STATE_INACTIVE;
-            } else if (sip->stream_id != -1) {
+            } else if (sip->stream_id == -1) {
+                // Pace and cap the #1634 pending-tune reconnects.
+                sip->last_setup_reject = getTick();
+                sip->state = SATIP_STATE_SETUP;
+            } else {
                 sip->state = SATIP_STATE_TEARDOWN;
                 satipc_send_teardown(ad, sip);
-            } else {
-                sip->state = SATIP_STATE_SETUP;
             }
             if (!ad->err)
                 sip->force_pids = true; // resend full pids, deltas are lost
@@ -365,6 +371,47 @@ int satipc_reply(sockets *s) {
     return 0;
 }
 
+// Reconnect a pending tune, keeping the RTP sockets (#1634).
+// Caller holds ad->mutex; counts the attempt against the cap.
+static bool satipc_reopen_pending_tune(adapter *ad, satipc *sip) {
+    const int dvr = ad->dvr;
+    const int sock = ad->sock;
+    sip->pending_reconnects++;
+    satipc_close_rtsp_socket(ad, sip);
+    ad->dvr = -1; // keep RTP sockets: open must not re-add the DVR
+    const int fd = satipc_open_rtsp_socket(ad, sip, false);
+    const bool reopened = fd >= 0 && ad->fe_sock >= 0;
+    if (!reopened && fd >= 0 && ad->fe >= 0) {
+        close(ad->fe); // untracked: sockets_add failed, raw fd remains
+        ad->fe = -1;
+    }
+    ad->dvr = dvr;
+    ad->sock = sock;
+    if (reopened)
+        satip_post_init(ad);
+    return reopened;
+}
+
+// Delayed #1634 reconnect after a retryable reject; nonzero deletes
+// the SOCK_TIMEOUT timer that fired it.
+int satipc_pending_reconnect_timeout(sockets *s) {
+    adapter *ad = get_adapter(s->sid);
+    satipc *sip = ad ? get_satip(s->sid) : nullptr;
+    if (!ad || !sip)
+        return 1;
+    bool reopened = false;
+    {
+        std::lock_guard<SMutex> lock(ad->mutex);
+        if (!ad->enabled || ad->err || ad->sid_cnt == 0 ||
+            sip->stream_id != -1 || sip->transport_type != SIP_TRANSPORT_UDP)
+            return 1;
+        reopened = satipc_reopen_pending_tune(ad, sip);
+    }
+    if (!reopened)
+        close_adapter(s->sid);
+    return 1;
+}
+
 int satipc_close(sockets *s) {
     LOG("satip_close called for adapter %d, socket_id %d, handle %d "
         "timeout %d",
@@ -373,22 +420,39 @@ int satipc_close(sockets *s) {
     satipc *sip = ad ? get_satip(s->sid) : nullptr;
     // Server closed RTSP while a stream waits for its session (#1634):
     // reconnect and re-SETUP, keeping the RTP sockets.
-    if (ad && sip && sip->transport_type == SIP_TRANSPORT_UDP &&
-        s->id == ad->fe_sock && ad->sid_cnt > 0 && sip->stream_id == -1) {
-        const int dvr = ad->dvr;
-        const int sock = ad->sock;
+    if (ad && sip) {
         bool reopened = false;
+        bool delayed = false;
         {
             std::lock_guard<SMutex> lock(ad->mutex);
-            satipc_close_rtsp_socket(ad, sip);
-            ad->dvr = -1; // keep RTP sockets: open must not re-add the DVR
-            reopened = satipc_open_rtsp_socket(ad, sip, false) >= 0;
-            ad->dvr = dvr;
-            ad->sock = sock;
-            if (reopened)
-                satip_post_init(ad);
+            const bool pending =
+                !ad->err && sip->transport_type == SIP_TRANSPORT_UDP &&
+                s->id == ad->fe_sock && ad->sid_cnt > 0 && sip->stream_id == -1;
+            if (pending && sip->pending_reconnects >= kMaxPendingReconnects) {
+                LOG("satipc %d: giving up after %d pending reconnects", sip->id,
+                    sip->pending_reconnects);
+                sip->pending_reconnects = 0;
+            } else if (pending && sip->last_setup_reject > 0) {
+                const int dvr = ad->dvr;
+                const int sock = ad->sock;
+                satipc_close_rtsp_socket(ad, sip);
+                ad->dvr = dvr;
+                ad->sock = sock;
+                const int timer = sockets_add(
+                    SOCK_TIMEOUT, NULL, ad->id, TYPE_UDP, NULL, NULL,
+                    (socket_action)satipc_pending_reconnect_timeout);
+                if (timer >= 0) {
+                    ad->fe_sock = timer;
+                    sockets_timeout(timer, kPendingReconnectDelayMs);
+                    delayed = true;
+                } else {
+                    reopened = satipc_reopen_pending_tune(ad, sip);
+                }
+            } else if (pending) {
+                reopened = satipc_reopen_pending_tune(ad, sip);
+            }
         }
-        if (reopened)
+        if (reopened || delayed)
             return 0;
     }
     close_adapter(s->sid);

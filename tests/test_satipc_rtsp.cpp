@@ -33,6 +33,7 @@ extern int satip_standby_device(adapter *ad);
 extern int satipc_open_device(adapter *ad);
 extern int satipc_close_rtsp(sockets *s);
 extern int satipc_close(sockets *s);
+extern int satipc_pending_reconnect_timeout(sockets *s);
 
 static const char *SETUP_OK =
     "RTSP/1.0 200 OK\r\nCSeq: 1\r\n"
@@ -833,6 +834,82 @@ int test_satipc_close_reconnects_pending_tune() {
     return 0;
 }
 
+// #1634: after a 503 the pending reconnect waits for the timer and
+// still re-sends SETUP when it fires, counting the attempt.
+int test_satipc_close_delays_rejected_reconnect() {
+    RtspFixture fx;
+    if (fx.setup())
+        return 1;
+    int port = 0;
+    int srv = listen_on_loopback(&port);
+    ASSERT(srv >= 0, "loopback listener");
+    strcpy(fx.sip.sip, "127.0.0.1");
+    fx.sip.sport = port;
+    fx.ad.dvr = -1;
+    fx.sip.rtcp_sock = -1;
+    fx.sip.last_setup_reject = getTick();
+
+    ASSERT(satipc_close(&fx.rsock) == 0, "close must return 0");
+    ASSERT(fx.ad.enabled, "rejected tune must keep the adapter open");
+    ASSERT(fx.sip.pending_reconnects == 0, "reconnect must be delayed");
+    sockets *timer = get_sockets(fx.ad.fe_sock);
+    ASSERT(timer && timer->sock == SOCK_TIMEOUT, "timer must be armed");
+    pollfd listener{srv, POLLIN, 0};
+    ASSERT(poll(&listener, 1, 100) == 0, "no reconnect before the timer");
+
+    const int timer_id = fx.ad.fe_sock;
+    ASSERT(satipc_pending_reconnect_timeout(timer) == 1,
+           "timer must delete itself");
+    ASSERT(fx.sip.pending_reconnects == 1, "attempt must be counted");
+    ASSERT(fx.ad.fe_sock >= 0 && fx.ad.fe_sock != timer_id,
+           "timer must open a new RTSP socket");
+    ASSERT(poll(&listener, 1, 2000) == 1, "reconnect must reach the server");
+    int peer = accept(srv, nullptr, nullptr);
+    ASSERT(peer >= 0, "accept reconnect");
+    char buf[2048] = {};
+    pollfd conn{peer, POLLIN, 0};
+    ASSERT(poll(&conn, 1, 2000) == 1, "SETUP must arrive on the new socket");
+    ASSERT(recv(peer, buf, sizeof(buf) - 1, 0) > 0, "SETUP must be readable");
+    ASSERT(!strncmp(buf, "SETUP ", 6) && strstr(buf, "pids=none"),
+           "delayed reconnect must re-send SETUP with pids=none");
+
+    sockets_del(timer_id);
+    sockets_setclose(fx.ad.fe_sock, NULL);
+    sockets_del(fx.ad.fe_sock);
+    fx.ad.fe_sock = -1;
+    fx.ad.fe = -1;
+    close(peer);
+    close(srv);
+    fx.teardown();
+    return 0;
+}
+
+// #1634: after the reconnect cap a rejected pending tune gives up
+// instead of reconnecting forever.
+int test_satipc_close_caps_rejected_reconnects() {
+    RtspFixture fx;
+    if (fx.setup())
+        return 1;
+    int port = 0;
+    int srv = listen_on_loopback(&port);
+    ASSERT(srv >= 0, "loopback listener");
+    strcpy(fx.sip.sip, "127.0.0.1");
+    fx.sip.sport = port;
+    fx.ad.dvr = -1;
+    fx.sip.rtcp_sock = -1;
+    fx.sip.last_setup_reject = getTick();
+    fx.sip.pending_reconnects = 5;
+
+    ASSERT(satipc_close(&fx.rsock) == 0, "close must return 0");
+    ASSERT(fx.sip.pending_reconnects == 0, "cap must reset the counter");
+    pollfd listener{srv, POLLIN, 0};
+    ASSERT(poll(&listener, 1, 100) == 0, "cap must stop reconnecting");
+
+    close(srv);
+    fx.teardown();
+    return 0;
+}
+
 static int dummy_timeout_action(sockets *s) {
     (void)s;
     return 0;
@@ -1261,6 +1338,10 @@ int main() {
               "test live reopen stays published");
     TEST_FUNC(test_satipc_close_reconnects_pending_tune(),
               "test RTSP close with a pending tune reconnects");
+    TEST_FUNC(test_satipc_close_delays_rejected_reconnect(),
+              "test rejected pending tune reconnects after a delay");
+    TEST_FUNC(test_satipc_close_caps_rejected_reconnects(),
+              "test rejected pending tune stops at the reconnect cap");
     // Last: fills the whole socket table (restores it afterwards).
     TEST_FUNC(test_satipc_open_device_full_table_closes_untracked(),
               "test full table still releases the untracked fd");

@@ -63,9 +63,11 @@ typedef struct struct_satipc {
                                 // can be restarted
     bool restart_when_tune;
     bool restart_needed;
-    bool restart_pending; // the poller closes the RTSP socket and
-                          // opens the next one (restart_when_tune)
-    int64_t restart_time; // when the restart was asked for
+    bool restart_pending;      // the poller closes the RTSP socket and
+                               // opens the next one (restart_when_tune)
+    int64_t restart_time;      // when the restart was asked for
+    int pending_reconnects;    // consecutive #1634 reconnect attempts
+    int64_t last_setup_reject; // tick of the last retryable SETUP reject
     bool expect_reply;
 
     bool want_commit;
