@@ -17,7 +17,7 @@ jobs:
 
     - name: Install build dependencies
       run: |
-        sudo DEBIAN_FRONTEND=noninteractive apt-get -y install build-essential dpkg-dev libdvbcsa-dev libssl-dev nlohmann-json3-dev debhelper-compat vdr-dev cmake
+        sudo DEBIAN_FRONTEND=noninteractive apt-get -y install build-essential dpkg-dev libdvbcsa-dev libssl-dev debhelper-compat vdr-dev cmake
 
     - name: Build Debian package
       run: |

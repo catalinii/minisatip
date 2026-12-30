@@ -96,38 +96,17 @@ if(NETCEIVER_LIBRARY AND NETCEIVER_INCLUDE_DIR)
     set(NETCVCLIENT_DEFAULT ON)
 endif()
 
-add_library(minisatip_json INTERFACE)
-find_package(nlohmann_json 3.11 CONFIG QUIET NO_CMAKE_FIND_ROOT_PATH)
-if(nlohmann_json_FOUND)
-    get_target_property(JSON_INCLUDE_DIRS nlohmann_json::nlohmann_json
-        INTERFACE_INCLUDE_DIRECTORIES)
-    find_path(JSON_INCLUDE_DIR nlohmann/json.hpp
-        HINTS ${JSON_INCLUDE_DIRS}
-        NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
-    if(NOT JSON_INCLUDE_DIR)
-        message(FATAL_ERROR "Could not locate the nlohmann/json headers")
-    endif()
-
-    # Expose only JSON headers so cross-compilers skip the host system headers.
-    set(JSON_BUILD_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/json-include")
-    file(MAKE_DIRECTORY "${JSON_BUILD_INCLUDE_DIR}")
-    file(CREATE_LINK "${JSON_INCLUDE_DIR}/nlohmann" "${JSON_BUILD_INCLUDE_DIR}/nlohmann"
-        SYMBOLIC COPY_ON_ERROR)
-    target_include_directories(minisatip_json SYSTEM INTERFACE "${JSON_BUILD_INCLUDE_DIR}")
-else()
-    if(POLICY CMP0135)
-        cmake_policy(SET CMP0135 NEW)
-    endif()
-    include(FetchContent)
-    set(JSON_SystemInclude ON)
-    FetchContent_Declare(nlohmann_json
-        URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz
-        URL_HASH SHA256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa
-        TLS_VERIFY TRUE
-    )
-    FetchContent_MakeAvailable(nlohmann_json)
-    target_link_libraries(minisatip_json INTERFACE nlohmann_json::nlohmann_json)
+if(POLICY CMP0135)
+    cmake_policy(SET CMP0135 NEW)
 endif()
+include(FetchContent)
+set(JSON_SystemInclude ON)
+FetchContent_Declare(nlohmann_json
+    URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz
+    URL_HASH SHA256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa
+    TLS_VERIFY TRUE
+)
+FetchContent_MakeAvailable(nlohmann_json)
 
 find_package(Threads REQUIRED)
 set(MINISATIP_LIBS Threads::Threads)
@@ -345,7 +324,7 @@ if(STATIC)
     target_link_options(minisatip PRIVATE -static)
 endif()
 
-target_link_libraries(minisatip PRIVATE ${MINISATIP_LIBS} minisatip_json)
+target_link_libraries(minisatip PRIVATE ${MINISATIP_LIBS} nlohmann_json::nlohmann_json)
 install(TARGETS minisatip RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 # The web interface: -R <datadir>/minisatip/html, or <datadir>/minisatip as
 # working directory (-R defaults to html); status.html is executable in git
@@ -406,7 +385,7 @@ if(BUILD_TESTING)
 
     # Compile common test sources once as an object library
     add_library(test_main_lib OBJECT ${TEST_MAIN_SOURCES})
-    target_link_libraries(test_main_lib PRIVATE minisatip_json)
+    target_link_libraries(test_main_lib PRIVATE nlohmann_json::nlohmann_json)
     target_include_directories(test_main_lib PRIVATE
         ${CMAKE_SOURCE_DIR}/src
         ${CMAKE_BINARY_DIR}
@@ -457,7 +436,7 @@ if(BUILD_TESTING)
                 -fsanitize=leak
             )
         endif()
-        target_link_libraries(${TEST_NAME} PRIVATE ${TEST_LIBS} minisatip_json)
+        target_link_libraries(${TEST_NAME} PRIVATE ${TEST_LIBS} nlohmann_json::nlohmann_json)
         add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME})
     endforeach()
 endif()

@@ -20,12 +20,11 @@ jobs:
     - name: Install build essentials
       run: |
         apt-get -y update
-        DEBIAN_FRONTEND=noninteractive apt-get -y install build-essential git clang cmake nlohmann-json3-dev
+        DEBIAN_FRONTEND=noninteractive apt-get -y install build-essential git clang cmake
 
-    - name: Build all disabled with downloaded JSON headers
+    - name: Build all disabled
       run: |
-        cmake -B build -DLINUXDVB=OFF -DDEV_WARNINGS=ON -DCMAKE_DISABLE_FIND_PACKAGE_nlohmann_json=ON
-        cmake --build build
+        rm -rf build;cmake -B build . -DLINUXDVB=OFF -DDEV_WARNINGS=ON && (cd build && make)
 
     - name: Install additional build dependencies
       run: |
