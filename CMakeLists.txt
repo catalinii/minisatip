@@ -96,23 +96,38 @@ if(NETCEIVER_LIBRARY AND NETCEIVER_INCLUDE_DIR)
     set(NETCVCLIENT_DEFAULT ON)
 endif()
 
-find_package(nlohmann_json 3.11 CONFIG REQUIRED NO_CMAKE_FIND_ROOT_PATH)
-get_target_property(JSON_INCLUDE_DIRS nlohmann_json::nlohmann_json
-    INTERFACE_INCLUDE_DIRECTORIES)
-find_path(JSON_INCLUDE_DIR nlohmann/json.hpp
-    HINTS ${JSON_INCLUDE_DIRS}
-    NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
-if(NOT JSON_INCLUDE_DIR)
-    message(FATAL_ERROR "Could not locate the nlohmann/json headers")
-endif()
-
-# Expose only JSON headers so cross-compilers skip the host system headers.
-set(JSON_BUILD_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/json-include")
-file(MAKE_DIRECTORY "${JSON_BUILD_INCLUDE_DIR}")
-file(CREATE_LINK "${JSON_INCLUDE_DIR}/nlohmann" "${JSON_BUILD_INCLUDE_DIR}/nlohmann"
-    SYMBOLIC COPY_ON_ERROR)
 add_library(minisatip_json INTERFACE)
-target_include_directories(minisatip_json SYSTEM INTERFACE "${JSON_BUILD_INCLUDE_DIR}")
+find_package(nlohmann_json 3.11 CONFIG QUIET NO_CMAKE_FIND_ROOT_PATH)
+if(nlohmann_json_FOUND)
+    get_target_property(JSON_INCLUDE_DIRS nlohmann_json::nlohmann_json
+        INTERFACE_INCLUDE_DIRECTORIES)
+    find_path(JSON_INCLUDE_DIR nlohmann/json.hpp
+        HINTS ${JSON_INCLUDE_DIRS}
+        NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
+    if(NOT JSON_INCLUDE_DIR)
+        message(FATAL_ERROR "Could not locate the nlohmann/json headers")
+    endif()
+
+    # Expose only JSON headers so cross-compilers skip the host system headers.
+    set(JSON_BUILD_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/json-include")
+    file(MAKE_DIRECTORY "${JSON_BUILD_INCLUDE_DIR}")
+    file(CREATE_LINK "${JSON_INCLUDE_DIR}/nlohmann" "${JSON_BUILD_INCLUDE_DIR}/nlohmann"
+        SYMBOLIC COPY_ON_ERROR)
+    target_include_directories(minisatip_json SYSTEM INTERFACE "${JSON_BUILD_INCLUDE_DIR}")
+else()
+    if(POLICY CMP0135)
+        cmake_policy(SET CMP0135 NEW)
+    endif()
+    include(FetchContent)
+    set(JSON_SystemInclude ON)
+    FetchContent_Declare(nlohmann_json
+        URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz
+        URL_HASH SHA256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa
+        TLS_VERIFY TRUE
+    )
+    FetchContent_MakeAvailable(nlohmann_json)
+    target_link_libraries(minisatip_json INTERFACE nlohmann_json::nlohmann_json)
+endif()
 
 find_package(Threads REQUIRED)
 set(MINISATIP_LIBS Threads::Threads)

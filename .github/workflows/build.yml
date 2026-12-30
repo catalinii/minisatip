@@ -22,9 +22,10 @@ jobs:
         apt-get -y update
         DEBIAN_FRONTEND=noninteractive apt-get -y install build-essential git clang cmake nlohmann-json3-dev
 
-    - name: Build all disabled
+    - name: Build all disabled with downloaded JSON headers
       run: |
-        rm -rf build;cmake -B build . -DLINUXDVB=OFF -DDEV_WARNINGS=ON && (cd build && make)
+        cmake -B build -DLINUXDVB=OFF -DDEV_WARNINGS=ON -DCMAKE_DISABLE_FIND_PACKAGE_nlohmann_json=ON
+        cmake --build build
 
     - name: Install additional build dependencies
       run: |

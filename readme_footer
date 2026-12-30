@@ -7,9 +7,12 @@ Older toolchains such as GCC 8.x fail on `<ranges>` (C++20). The optional
 stacktrace support (`-DCXX23`, on by default when `libstdc++exp` is found)
 needs GCC 12.1+; disable it with `-DCXX23=OFF`.
 
-The status API uses the header-only nlohmann/json library (3.11 or later).
-Install `nlohmann-json3-dev` on Debian or Ubuntu before running CMake.
-The cross-build image includes the package for all target architectures.
+The status API uses the header-only nlohmann/json library. CMake uses an
+installed copy (3.11 or later) when available. Otherwise it downloads and
+verifies the pinned 3.12.0 release during the first configuration.
+
+For offline builds, install `nlohmann-json3-dev` on Debian or Ubuntu, or pass
+`-DFETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON=/path/to/unpacked/json` to CMake.
 
 ```bash
 mkdir build
