@@ -40,6 +40,7 @@ alternative source
 #include <array>
 #include <charconv>
 #include <deque>
+#include <format>
 #include <memory>
 #include <openssl/aes.h>
 #include <openssl/crypto.h>
@@ -4668,36 +4669,41 @@ void set_ca_channels(char *o) {
     }
 }
 
-char *get_ca_caids_string(int i, char *dest, int max_len) {
-    if (!ca_devices[i])
-        ca_devices[i] = alloc_ca_device();
-    if (!ca_devices[i])
-        return NULL;
+std::string get_ca_caids_string(int i) {
+    const auto *device = ca_devices[i];
+    if (!device)
+        return {};
 
-    int len;
-    uint32_t k;
-    dest[0] = 0;
-    len = 0;
-
-    for (k = 0; k < ca_devices[i]->caids; k++) {
-        strlcatf(dest, max_len, len, "%04X, ", ca_devices[i]->caid[k]);
+    std::string result;
+    for (std::size_t k = 0;
+         k < std::min<std::size_t>(device->caids, std::size(device->caid));
+         ++k) {
+        if (!result.empty())
+            result += ", ";
+        std::format_to(std::back_inserter(result), "{:04X}", device->caid[k]);
     }
-
-    // Remove last ", "
-    if (len > 1) {
-        dest[len - 1] = 0;
-        dest[len - 2] = 0;
-    }
-
-    return dest;
+    return result;
 }
 
-_symbols ca_sym[] = {{"ca_enabled", VAR_AARRAY_INT8, ca_devices, 1,
-                      MAX_ADAPTERS, offsetof(ca_device_t, enabled)},
-                     {"ca_state", VAR_AARRAY_INT8, ca_devices, 1, MAX_ADAPTERS,
-                      offsetof(ca_device_t, state)},
-                     {"ca_caids", VAR_FUNCTION_STRING,
-                      (void *)&get_ca_caids_string, 0, MAX_ADAPTERS, 0},
-                     {"ca_ci_name", VAR_AARRAY_STRING, ca_devices, 1,
-                      MAX_ADAPTERS, offsetof(ca_device_t, ci_name)},
-                     {NULL, 0, NULL, 0, 0, 0}};
+namespace {
+const StateField ca_fields[] = {
+    {"ca_enabled", MAX_ADAPTERS,
+     [](int i) {
+         const auto *device = ca_devices[i];
+         return device ? static_cast<int>(device->enabled) : 0;
+     }},
+    {"ca_state", MAX_ADAPTERS,
+     [](int i) {
+         const auto *device = ca_devices[i];
+         return device ? static_cast<int>(static_cast<char>(device->state)) : 0;
+     }},
+    {"ca_caids", MAX_ADAPTERS, get_ca_caids_string},
+    {"ca_ci_name", MAX_ADAPTERS,
+     [](int i) {
+         const auto *device = ca_devices[i];
+         return device ? state_text(device->ci_name) : std::string{};
+     }},
+};
+} // namespace
+
+constinit const std::span<const StateField> ca_sym{ca_fields};

@@ -285,7 +285,7 @@ int capmt_pmt_count(const SCAPMT *c);
 int get_max_pmt_for_ca(int i);
 void get_authdata_filename(char *dest, size_t len, int slot,
                            const char *ci_name);
-char *get_ca_caids_string(int i, char *dest, int max_len);
+std::string get_ca_caids_string(int i);
 
 // CAM reset policy: reset attempts and ready polls per attempt.
 #define CA_RESET_ATTEMPTS 3

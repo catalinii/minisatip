@@ -19,7 +19,6 @@
  */
 #include "satipc.h"
 #include "api/symbols.h"
-#include "api/variables.h"
 #include "dvb.h"
 #include "dvbapi.h"
 #include "httpc.h"
@@ -2357,8 +2356,19 @@ char *init_satip_pointer(size_t len) {
     return p;
 }
 
-_symbols satipc_sym[] = {{"ad_satip", VAR_AARRAY_STRING, satip, 1, MAX_ADAPTERS,
-                          offsetof(satipc, sip)},
-                         {"ad_satip_transport_type", VAR_AARRAY_INT, satip, 1,
-                          MAX_ADAPTERS, offsetof(satipc, transport_type)},
-                         {NULL, 0, NULL, 0, 0, 0}};
+namespace {
+const StateField satipc_fields[] = {
+    {"ad_satip", MAX_ADAPTERS,
+     [](int i) {
+         const auto *server = satip[i];
+         return server ? state_text(server->sip) : std::string{};
+     }},
+    {"ad_satip_transport_type", MAX_ADAPTERS,
+     [](int i) {
+         const auto *server = satip[i];
+         return server ? server->transport_type : 0;
+     }},
+};
+} // namespace
+
+constinit const std::span<const StateField> satipc_sym{satipc_fields};

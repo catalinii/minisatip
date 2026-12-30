@@ -16,7 +16,6 @@
  */
 #include "adapter.h"
 #include "api/symbols.h"
-#include "api/variables.h"
 #include "dvbapi.h"
 #include "minisatip.h"
 #include "pmt.h"
@@ -43,8 +42,8 @@ extern std::atomic<int> dvbapi_is_enabled;
 extern std::atomic<int> sock;
 extern std::atomic<int> dvbapi_sock;
 extern std::atomic<int> dvbapi_ca;
-extern char *get_channel_for_key(int key, char *dest, int max_size);
-char *get_key_ecmpids(int key, char *dest, int max_size);
+std::string get_channel_for_key(int key);
+std::string get_key_ecmpids(int key);
 int dvbapi_add_pmt(adapter *ad, SPMT *pmt, int update);
 void dvbapi_close_socket();
 int pmt_del(int id);
@@ -174,7 +173,6 @@ int test_icam_mode_only_from_ecms() {
 
 int test_channel_falls_back_to_sid() {
     SPMT *pmt = new SPMT();
-    char dest[64];
     int id;
     SKey *k;
 
@@ -188,14 +186,12 @@ int test_channel_falls_back_to_sid() {
     k->pmt_id = 0;
 
     // No SDT seen: the name is empty, the SID still identifies it
-    get_channel_for_key(id, dest, sizeof(dest));
-    ASSERT(std::string_view(dest) == "unknown (SID 1234)",
+    ASSERT(get_channel_for_key(id) == "unknown (SID 1234)",
            "channel must show unknown with the SID without SDT");
 
     // SDT seen: the name wins, and the SID rides along (#1610)
     strcpy(pmt->name, "Test Channel");
-    get_channel_for_key(id, dest, sizeof(dest));
-    ASSERT(std::string_view(dest) == "Test Channel (SID 1234)",
+    ASSERT(get_channel_for_key(id) == "Test Channel (SID 1234)",
            "channel must show the SDT name and the SID");
 
     keys_del(id);
@@ -442,20 +438,12 @@ int test_key_ecmpids_lists_live_pids() {
     k->filter_id[2] = 9;
     k->pid[2] = 100; // same ECM pid, second filter
     k->pid[3] = 55;  // stale pid in a freed slot
-    char buf[128];
+    ASSERT(get_key_ecmpids(k->id) == "100,101", "live pids listed once each");
 
-    ASSERT(get_key_ecmpids(k->id, buf, sizeof(buf)) == buf, "must return dest");
-    ASSERT(strcmp(buf, "100,101") == 0, "live pids listed once each");
-
-    memset(k->filter_id, -1, sizeof(k->filter_id));
-    ASSERT(get_key_ecmpids(k->id, buf, sizeof(buf)) == buf, "must return dest");
-    ASSERT(buf[0] == 0, "no live filters reads empty");
-
-    ASSERT(get_key_ecmpids(-1, buf, sizeof(buf)) == buf, "must return dest");
-    ASSERT(buf[0] == 0, "invalid key reads empty");
-    ASSERT(get_key_ecmpids(MAX_KEYS, buf, sizeof(buf)) == buf,
-           "must return dest");
-    ASSERT(buf[0] == 0, "out of range key reads empty");
+    std::ranges::fill(k->filter_id, -1);
+    ASSERT(get_key_ecmpids(k->id).empty(), "no live filters reads empty");
+    ASSERT(get_key_ecmpids(-1).empty(), "invalid key reads empty");
+    ASSERT(get_key_ecmpids(MAX_KEYS).empty(), "out of range key reads empty");
 
     k->allocated = false;
     return 0;
@@ -463,9 +451,12 @@ int test_key_ecmpids_lists_live_pids() {
 
 // One int state field by name, or -1 when Cryptinfo can't read it.
 static int key_state(std::string_view name, int id) {
-    for (_symbols *s = dvbapi_sym; s->name; s++)
-        if (std::string_view(s->name) == name && s->type == VAR_FUNCTION_INT)
-            return reinterpret_cast<get_data_int>(s->addr)(id);
+    const auto field = std::ranges::find(dvbapi_sym, name, &StateField::name);
+    if (field != dvbapi_sym.end()) {
+        const auto value = field->read(id);
+        if (const auto *number = std::get_if<std::int64_t>(&value))
+            return static_cast<int>(*number);
+    }
     return -1;
 }
 

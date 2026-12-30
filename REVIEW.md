@@ -174,6 +174,11 @@ that the change introduced the problem.
   Value-initialize temporaries with owning destructors. Restore test
   globals before stack objects go out of scope.
 
+### Build dependencies
+
+- Keep shared third-party headers on a dedicated include path. Check that
+  cross-compilers cannot search the build host's system headers.
+
 ## Convergence
 
 - Open discovery and a known evidence gap are different jobs.

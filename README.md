@@ -297,6 +297,10 @@ Older toolchains such as GCC 8.x fail on `<ranges>` (C++20). The optional
 stacktrace support (`-DCXX23`, on by default when `libstdc++exp` is found)
 needs GCC 12.1+; disable it with `-DCXX23=OFF`.
 
+The status API uses the header-only nlohmann/json library (3.11 or later).
+Install `nlohmann-json3-dev` on Debian or Ubuntu before running CMake.
+The cross-build image includes the package for all target architectures.
+
 ```bash
 mkdir build
 cd build
@@ -329,6 +333,15 @@ cp build/minisatip /workspace/minisatip.mips
 cd /workspace/
 rm -rf minisatip
 ```
+
+## Status API
+
+`GET /state.json` returns server, tuner and stream status. Array indexes
+identify the corresponding slots, including inactive slots. Optional
+subsystems add their fields when enabled at build time.
+
+Each subsystem declares its exported fields with typed readers. The
+serializer lives in [src/api/state_json.cpp](src/api/state_json.cpp).
 
 ## Contributing
 

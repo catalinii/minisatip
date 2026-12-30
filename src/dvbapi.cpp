@@ -21,7 +21,6 @@
 #include "dvbapi.h"
 #include "adapter.h"
 #include "api/symbols.h"
-#include "api/variables.h"
 #include "dvb.h"
 #include "minisatip.h"
 #include "pmt.h"
@@ -1089,38 +1088,27 @@ void unregister_dvbapi() {
     dvbapi_ca = -1;
 }
 
-char *get_channel_for_key(int key, char *dest, int max_size) {
+std::string get_channel_for_key(int key) {
     int pmt_id = -1;
-    std::string name;
-    int sid = 0;
-    dest[0] = 0;
-    dest[max_size - 1] = 0;
-    SKey *k = get_key(key);
-    // Snapshot under each lock in turn, never nested: the http thread
-    // owns no lock order here.
-    if (k) {
-        std::lock_guard<SMutex> klock(k->mutex);
+    if (auto *k = get_key(key)) {
+        std::lock_guard<SMutex> lock(k->mutex);
         if (k->enabled)
             pmt_id = k->pmt_id;
     }
-    SPMT *pmt = pmt_id >= 0 ? get_pmt(pmt_id) : NULL;
+    auto *pmt = pmt_id >= 0 ? get_pmt(pmt_id) : nullptr;
     if (!pmt)
-        return dest;
+        return {};
+
+    std::string name;
+    int sid;
     {
-        std::lock_guard<SMutex> plock(pmt->mutex);
+        std::lock_guard<SMutex> lock(pmt->mutex);
         if (!pmt->enabled)
-            return dest;
-        name = pmt->name;
+            return {};
+        name = state_text(pmt->name);
         sid = pmt->sid;
     }
-    // SID always (#1610); no SDT name reads unknown (#643).
-    if (name.empty())
-        name = "unknown";
-    auto result =
-        std::format_to_n(dest, max_size - 1, "{} (SID {})", name, sid);
-    *result.out = 0;
-
-    return dest;
+    return std::format("{} (SID {})", name.empty() ? "unknown" : name, sid);
 }
 
 // Slot readers for the status API; a null slot reads as zero/empty.
@@ -1152,25 +1140,26 @@ static int get_key_pmt(int i) {
 
 // Live ECM/EMM pids of a key, deduplicated. filter_id is the slot
 // liveness authority; pid[] may hold a stale value after free.
-char *get_key_ecmpids(int i, char *dest, int max_size) {
-    SKey *k = get_key_nw(i);
-    int len = 0;
-    dest[0] = 0;
+std::string get_key_ecmpids(int i) {
+    const auto *k = get_key_nw(i);
     if (!k)
-        return dest;
-    for (int s = 0; s < MAX_KEY_FILTERS; s++) {
-        if (k->filter_id[s] < 0 || k->pid[s] < 0)
+        return {};
+
+    std::string result;
+    std::array<int, MAX_KEY_FILTERS> seen{};
+    auto end = seen.begin();
+    for (int slot : std::views::iota(0, MAX_KEY_FILTERS)) {
+        if (k->filter_id[slot] < 0)
             continue;
-        int dup = 0;
-        for (int t = 0; t < s; t++)
-            if (k->filter_id[t] >= 0 && k->pid[t] == k->pid[s])
-                dup = 1;
-        if (!dup)
-            strlcatf(dest, max_size, len, "%d,", k->pid[s]);
+        const int pid = k->pid[slot];
+        if (pid < 0 || std::ranges::find(seen.begin(), end, pid) != end)
+            continue;
+        *end++ = pid;
+        if (!result.empty())
+            result += ',';
+        result += std::to_string(pid);
     }
-    if (len > 0)
-        dest[len - 1] = 0;
-    return dest;
+    return result;
 }
 
 // OSCam's ECM_INFO CAID/ECM pid; zero until the first message.
@@ -1195,58 +1184,29 @@ static int get_key_adapter(int i) {
     return k ? k->adapter : 0;
 }
 
-static char *get_key_cardsystem(int i, char *dest, int max_size) {
-    SKey *k = get_key_nw(i);
-    dest[0] = 0;
-    if (k)
-        _strncpy(dest, (char *)k->cardsystem, max_size - 1);
-    return dest;
+static auto key_text(auto member) {
+    return [member](int i) {
+        const auto *key = get_key_nw(i);
+        return key ? state_text(key->*member) : std::string{};
+    };
 }
 
-static char *get_key_reader(int i, char *dest, int max_size) {
-    SKey *k = get_key_nw(i);
-    dest[0] = 0;
-    if (k)
-        _strncpy(dest, (char *)k->reader, max_size - 1);
-    return dest;
-}
+namespace {
+const StateField dvbapi_fields[] = {
+    {"key_enabled", MAX_KEYS, get_key_enabled},
+    {"key_hops", MAX_KEYS, get_key_hops},
+    {"key_ecmtime", MAX_KEYS, get_key_ecmtime},
+    {"key_pmt", MAX_KEYS, get_key_pmt},
+    {"key_ecmpids", MAX_KEYS, get_key_ecmpids},
+    {"key_caid", MAX_KEYS, get_key_caid},
+    {"key_info_pid", MAX_KEYS, get_key_info_pid},
+    {"key_adapter", MAX_KEYS, get_key_adapter},
+    {"key_cardsystem", MAX_KEYS, key_text(&SKey::cardsystem)},
+    {"key_reader", MAX_KEYS, key_text(&SKey::reader)},
+    {"key_from", MAX_KEYS, key_text(&SKey::from)},
+    {"key_protocol", MAX_KEYS, key_text(&SKey::protocol)},
+    {"key_channel", MAX_KEYS, get_channel_for_key},
+};
+} // namespace
 
-static char *get_key_from(int i, char *dest, int max_size) {
-    SKey *k = get_key_nw(i);
-    dest[0] = 0;
-    if (k)
-        _strncpy(dest, (char *)k->from, max_size - 1);
-    return dest;
-}
-
-static char *get_key_protocol(int i, char *dest, int max_size) {
-    SKey *k = get_key_nw(i);
-    dest[0] = 0;
-    if (k)
-        _strncpy(dest, (char *)k->protocol, max_size - 1);
-    return dest;
-}
-
-_symbols dvbapi_sym[] = {
-    {"key_enabled", VAR_FUNCTION_INT, (void *)&get_key_enabled, 0, MAX_KEYS, 0},
-    {"key_hops", VAR_FUNCTION_INT, (void *)&get_key_hops, 0, MAX_KEYS, 0},
-    {"key_ecmtime", VAR_FUNCTION_INT, (void *)&get_key_ecmtime, 0, MAX_KEYS, 0},
-    {"key_pmt", VAR_FUNCTION_INT, (void *)&get_key_pmt, 0, MAX_KEYS, 0},
-    {"key_ecmpids", VAR_FUNCTION_STRING, (void *)&get_key_ecmpids, 0, MAX_KEYS,
-     0},
-    {"key_caid", VAR_FUNCTION_INT, reinterpret_cast<void *>(&get_key_caid), 0,
-     MAX_KEYS, 0},
-    {"key_info_pid", VAR_FUNCTION_INT,
-     reinterpret_cast<void *>(&get_key_info_pid), 0, MAX_KEYS, 0},
-    {"key_adapter", VAR_FUNCTION_INT, (void *)&get_key_adapter, 0, MAX_KEYS, 0},
-    {"key_cardsystem", VAR_FUNCTION_STRING, (void *)&get_key_cardsystem, 0,
-     MAX_KEYS, 0},
-    {"key_reader", VAR_FUNCTION_STRING, (void *)&get_key_reader, 0, MAX_KEYS,
-     0},
-    {"key_from", VAR_FUNCTION_STRING, (void *)&get_key_from, 0, MAX_KEYS, 0},
-    {"key_protocol", VAR_FUNCTION_STRING, (void *)&get_key_protocol, 0,
-     MAX_KEYS, 0},
-    {"key_channel", VAR_FUNCTION_STRING, (void *)&get_channel_for_key, 0,
-     MAX_KEYS, 0},
-
-    {NULL, 0, NULL, 0, 0, 0}};
+constinit const std::span<const StateField> dvbapi_sym{dvbapi_fields};

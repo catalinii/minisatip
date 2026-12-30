@@ -19,17 +19,21 @@
  * USA
  *
  */
+#include "adapter.h"
 #include "api/variables.h"
 #include "ca.h"
 #include "minisatip.h"
 #include "socketworks.h"
 #include "utils/testing.h"
+#include <array>
+#include <nlohmann/json.hpp>
 #include <stdlib.h>
 #include <string.h>
 #include <string>
 #include <sys/socket.h>
 #include <sys/uio.h>
 #include <unistd.h>
+#include <utility>
 
 int test_get_command_line_string() {
     int argc = 4;
@@ -166,6 +170,77 @@ static ssize_t capture_http_writev(int fd, const struct iovec *io, int len) {
     return total;
 }
 
+int test_read_http_state_json() {
+    std::array<int, 2> pair{};
+    ASSERT(socketpair(AF_UNIX, SOCK_STREAM, 0, pair.data()) == 0,
+           "socketpair failed");
+    const int id =
+        sockets_add(pair[0], nullptr, -1, TYPE_HTTP, nullptr, nullptr, nullptr);
+    if (id < 0) {
+        close(pair[0]);
+        close(pair[1]);
+        return 1;
+    }
+    auto *socket = get_sockets(id);
+    std::string request = "GET /state.json HTTP/1.0\r\n\r\n";
+    socket->buf = reinterpret_cast<std::uint8_t *>(request.data());
+    socket->rlen = static_cast<int>(request.size());
+
+    adapter ad{};
+    ad.enabled = 1;
+    ad.tp.freq = 11700000;
+    ad.adapter_name = "tuner \"A\"\n";
+    const int slot = MAX_ADAPTERS - 1;
+    auto *saved_adapter = std::exchange(a.back(), &ad);
+    const auto saved_options = opts;
+    std::array<char, 64> current{}, running{};
+    std::string name(300 * 1024, 'x');
+    name += "\xFF";
+    opts.name_app = name.data();
+    opts.datetime_current = current.data();
+    opts.time_running = running.data();
+    opts.disable_ssdp = 1;
+
+    captured_http.clear();
+    const auto saved_writev = std::exchange(_writev, capture_http_writev);
+    read_http(socket);
+    _writev = saved_writev;
+    opts = saved_options;
+    a.back() = saved_adapter;
+    sockets_del(id);
+    close(pair[1]);
+
+    const std::string_view response = captured_http;
+    ASSERT(response.starts_with("HTTP/1.0 200 OK\r\n"), "missing 200 OK");
+    const auto separator = response.find("\r\n\r\n");
+    ASSERT(separator != std::string_view::npos, "missing header delimiter");
+    const auto body = response.substr(separator + 4);
+    const auto headers = response.substr(0, separator + 2);
+    ASSERT(
+        headers.contains("Content-Type: application/json; charset=utf-8\r\n"),
+        "missing JSON content type");
+    ASSERT(headers.contains("Content-Length: " + std::to_string(body.size()) +
+                            "\r\n"),
+           "wrong body length");
+
+    const auto state = nlohmann::json::parse(body, nullptr, false);
+    ASSERT(state.is_object(), "body must be a complete JSON object");
+    ASSERT(state.at("version") == app_version, "version value changed");
+    name.replace(name.size() - 1, 1, "\uFFFD");
+    ASSERT(state.at("name_app") == name,
+           "large text or invalid UTF-8 was lost");
+    ASSERT(state.at("ad_enabled").size() == MAX_ADAPTERS, "adapter slot count");
+    const auto index = static_cast<std::size_t>(slot);
+    ASSERT(state.at("ad_enabled").at(index).is_number_integer(),
+           "numeric flag");
+    ASSERT(state.at("ad_enabled").at(index) == 1, "last adapter slot");
+    ASSERT(state.at("ad_freq").at(index) == 11700, "frequency scale changed");
+    ASSERT(state.at("ad_adapter_names").at(index) == ad.adapter_name,
+           "adapter name escaping");
+    ASSERT(state.at("st_enabled").size() == MAX_STREAMS, "stream slot count");
+    return 0;
+}
+
 int test_read_http_mmi_json() {
     ca_clear_mmi_messages();
     char dt_buf[64] = {};
@@ -240,6 +315,7 @@ int main() {
     TEST_FUNC(test_version_var_eval(), "test $version$ expansion");
     TEST_FUNC(test_escape_json_string(), "test escape_json_string()");
     TEST_FUNC(test_incomplete_and_invalid_requests(), "test request framing");
+    TEST_FUNC(test_read_http_state_json(), "test GET /state.json");
     TEST_FUNC(test_read_http_mmi_json(), "test GET /mmi.json via read_http()");
 
     return 0;

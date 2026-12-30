@@ -20,7 +20,6 @@
 #include "stream.h"
 #include "adapter.h"
 #include "api/symbols.h"
-#include "api/variables.h"
 #include "dvb.h"
 #include "minisatip.h"
 #include "pmt.h"
@@ -1529,25 +1528,43 @@ int get_stream_rport(int s_id) {
     return get_sockaddr_port(sid->sa);
 }
 
-char *get_stream_protocol(int s_id, char *dest, int max_size) {
-    int len = 0;
-    streams *s = get_sid_nw(s_id);
-    dest[0] = 0;
-
+static std::string get_stream_protocol(int s_id) {
+    const auto *s = get_sid_nw(s_id);
     if (!s)
-        return dest;
+        return {};
 
-    if (s->type == STREAM_HTTP)
-        strlcatf(dest, max_size, len, "HTTP");
-    else if (s->type == STREAM_RTSP_UDP)
-        strlcatf(dest, max_size, len, "RTP/UDP");
-    else if (s->type == STREAM_RTSP_TCP)
-        strlcatf(dest, max_size, len, "RTP/TCP");
-    else if (s->type == STREAM_RTSP_SRT)
-        strlcatf(dest, max_size, len, "SRT");
-    else
-        strlcatf(dest, max_size, len, "unkown"); // RTP/MCAST ?
-    return dest;
+    switch (s->type) {
+    case STREAM_HTTP:
+        return "HTTP";
+    case STREAM_RTSP_UDP:
+        return "RTP/UDP";
+    case STREAM_RTSP_TCP:
+        return "RTP/TCP";
+    case STREAM_RTSP_SRT:
+        return "SRT";
+    default:
+        return "unkown";
+    }
+}
+
+static std::string stream_pids(int s_id) {
+    const auto *s = get_sid_nw(s_id);
+    if (!s)
+        return {};
+
+    auto *ad = get_adapter(s->adapter);
+    if (!ad)
+        return {};
+
+    std::string result;
+    for (auto &entry : ad->pids) {
+        if (entry.flags != PID_STATE_ACTIVE || !entry.has_stream(s_id))
+            continue;
+        if (!result.empty())
+            result += ',';
+        result += entry.pid == 8192 ? "all" : std::to_string(entry.pid);
+    }
+    return result;
 }
 
 char *get_stream_pids(int s_id, char *dest, int max_size) {
@@ -1579,6 +1596,12 @@ char *get_stream_pids(int s_id, char *dest, int max_size) {
         dest[len] = 0;
     }
     return dest;
+}
+
+static std::string stream_rhost(int id) {
+    std::array<char, INET6_ADDRSTRLEN> host{};
+    get_stream_rhost(id, host.data(), static_cast<int>(host.size()));
+    return host.data();
 }
 
 int get_stream_overflow(int s_id) {
@@ -1621,34 +1644,24 @@ static int get_st_adapter(int i) {
     return sid ? sid->adapter.load() : 0;
 }
 
-static char *get_st_useragent(int i, char *dest, int max_size) {
-    dest[0] = 0;
-    if (i < 0 || i >= MAX_STREAMS)
-        return dest;
-    streams *sid = streams_pool[static_cast<size_t>(i)];
-    if (sid)
-        _strncpy(dest, sid->useragent, max_size - 1);
-    return dest;
+static std::string get_st_useragent(int i) {
+    const auto *sid = streams_pool[static_cast<size_t>(i)];
+    return sid ? state_text(sid->useragent) : std::string{};
 }
 
-_symbols stream_sym[] = {
-    {"st_enabled", VAR_FUNCTION_INT, (void *)&get_st_enabled, 0, MAX_STREAMS,
-     0},
-    {"st_play", VAR_FUNCTION_INT, (void *)&get_st_play, 0, MAX_STREAMS, 0},
-    {"st_adapter", VAR_FUNCTION_INT, (void *)&get_st_adapter, 0, MAX_STREAMS,
-     0},
-    {"st_useragent", VAR_FUNCTION_STRING, (void *)&get_st_useragent, 0,
-     MAX_STREAMS, 0},
-    {"st_rhost", VAR_FUNCTION_STRING, (void *)&get_stream_rhost, 0, MAX_STREAMS,
-     0},
-    {"st_rport", VAR_FUNCTION_INT, (void *)&get_stream_rport, 0, MAX_STREAMS,
-     0},
-    {"st_proto", VAR_FUNCTION_STRING, (void *)&get_stream_protocol, 0,
-     MAX_STREAMS, 0},
-    {"st_pids", VAR_FUNCTION_STRING, (void *)&get_stream_pids, 0, MAX_STREAMS,
-     0},
-    {"st_overflow", VAR_FUNCTION_INT, (void *)&get_stream_overflow, 0,
-     MAX_STREAMS, 0},
-    {"st_buffered", VAR_FUNCTION_INT, (void *)&get_stream_buffered_size, 0,
-     MAX_STREAMS, 0},
-    {NULL, 0, NULL, 0, 0, 0}};
+namespace {
+const StateField stream_fields[] = {
+    {"st_enabled", MAX_STREAMS, get_st_enabled},
+    {"st_play", MAX_STREAMS, get_st_play},
+    {"st_adapter", MAX_STREAMS, get_st_adapter},
+    {"st_useragent", MAX_STREAMS, get_st_useragent},
+    {"st_rhost", MAX_STREAMS, stream_rhost},
+    {"st_rport", MAX_STREAMS, get_stream_rport},
+    {"st_proto", MAX_STREAMS, get_stream_protocol},
+    {"st_pids", MAX_STREAMS, stream_pids},
+    {"st_overflow", MAX_STREAMS, get_stream_overflow},
+    {"st_buffered", MAX_STREAMS, get_stream_buffered_size},
+};
+} // namespace
+
+constinit const std::span<const StateField> stream_sym{stream_fields};

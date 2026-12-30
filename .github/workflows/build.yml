@@ -20,7 +20,7 @@ jobs:
     - name: Install build essentials
       run: |
         apt-get -y update
-        DEBIAN_FRONTEND=noninteractive apt-get -y install build-essential git clang cmake
+        DEBIAN_FRONTEND=noninteractive apt-get -y install build-essential git clang cmake nlohmann-json3-dev
 
     - name: Build all disabled
       run: |

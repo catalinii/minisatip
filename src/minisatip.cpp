@@ -32,6 +32,8 @@
 #include "utils/ticks.h"
 #include "utils/uuid.h"
 
+#include <utility>
+
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -1620,20 +1622,17 @@ int read_http(sockets *s) {
     }
 
     if (url_sv == "/state.json") {
-        char *json = (char *)malloc(JSON_STATE_MAXLEN);
-        char *sbuf = (char *)malloc(JSON_STRING_MAXLEN);
-        memset(sbuf, 0, JSON_STRING_MAXLEN);
-        int len =
-            get_json_state(json, JSON_STATE_MAXLEN, sbuf, JSON_STRING_MAXLEN);
-        http_response(
-            s, 200,
-            (char *)("Content-Type: application/json; charset=utf-8\r\n"
-                     "X-Content-Type-Options: nosniff\r\n"
-                     "Connection: close\r\n"
-                     "Access-Control-Allow-Origin: *"),
-            json, 0, len);
-        free(json);
-        free(sbuf);
+        const auto json = get_json_state();
+        if (!std::in_range<int>(json.size())) {
+            http_response(s, 500, nullptr, nullptr, 0, 0);
+            return 0;
+        }
+        http_response(s, 200,
+                      "Content-Type: application/json; charset=utf-8\r\n"
+                      "X-Content-Type-Options: nosniff\r\n"
+                      "Connection: close\r\n"
+                      "Access-Control-Allow-Origin: *",
+                      json.data(), 0, static_cast<int>(json.size()));
         return 0;
     }
 
@@ -2209,21 +2208,39 @@ int has_pmt = 1;
 int has_pmt = 0;
 #endif
 
-_symbols minisatip_sym[] = {
-    {"has_pmt", VAR_INT, &has_pmt, 1, 0, 0},
-    {"name_app", VAR_PSTRING, &opts.name_app, 0, 0, 0},
-    {"http_host", VAR_PSTRING, &opts.http_host, 0, 0, 0},
-    {"uuid", VAR_STRING, &opts.uuid, 0, 0, 0},
-    {"bootid", VAR_INT, &opts.bootid, 1, 0, 0},
-    {"deviceid", VAR_INT, &opts.device_id, 1, 0, 0},
-    {"http_port", VAR_INT, &opts.http_port, 1, 0, 0},
-    {"rtsp_host", VAR_PSTRING, &opts.rtsp_host, 0, 0, 0},
-    {"datetime_compile", VAR_PSTRING, &opts.datetime_compile, 0, 0, 0},
-    {"datetime_start", VAR_PSTRING, &opts.datetime_start, 0, 0, 0},
-    {"datetime_current", VAR_PSTRING, &opts.datetime_current, 0, 0, 0},
-    {"time_running", VAR_PSTRING, &opts.time_running, 0, 0, 0},
-    {"run_user", VAR_INT, &opts.run_user, 1, 0, 0},
-    {"run_pid", VAR_INT, &opts.run_pid, 1, 0, 0},
-    {"version", VAR_STRING, &app_version, 1, 0, 0},
-    {"command_line", VAR_PSTRING, &opts.command_line, 1, 0, 0},
-    {NULL, 0, NULL, 0, 0, 0}};
+namespace {
+StateField state_option_text(std::string_view name, char *const &value) {
+    return state_scalar(name,
+                        [&value] { return std::string(value ? value : ""); });
+}
+
+const StateField minisatip_fields[] = {
+    state_scalar("has_pmt", [] { return has_pmt; }),
+    state_option_text("name_app", opts.name_app),
+    state_option_text("http_host", opts.http_host),
+    state_scalar("uuid", [] { return state_text(opts.uuid); }),
+    state_scalar("bootid", [] { return opts.bootid; }),
+    state_scalar("deviceid", [] { return opts.device_id; }),
+    state_scalar("http_port", [] { return opts.http_port; }),
+    state_option_text("rtsp_host", opts.rtsp_host),
+    state_option_text("datetime_compile", opts.datetime_compile),
+    state_option_text("datetime_start", opts.datetime_start),
+    state_option_text("datetime_current", opts.datetime_current),
+    state_option_text("time_running", opts.time_running),
+    state_scalar("run_user", [] { return opts.run_user; }),
+    state_scalar("run_pid", [] { return opts.run_pid; }),
+    state_scalar("version", [] { return state_text(app_version); }),
+    state_scalar("command_line",
+                 [] {
+                     // Preserve how many command-line bytes the status API
+                     // exposes.
+                     constexpr size_t max_command_line_bytes = 1022;
+                     const std::string_view command_line =
+                         opts.command_line ? opts.command_line : "";
+                     return std::string(
+                         command_line.substr(0, max_command_line_bytes));
+                 }),
+};
+} // namespace
+
+constinit const std::span<const StateField> minisatip_sym{minisatip_fields};

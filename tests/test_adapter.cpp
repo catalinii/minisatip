@@ -20,7 +20,6 @@
 
 #include "adapter.h"
 #include "api/symbols.h"
-#include "api/variables.h"
 #include "minisatip.h"
 #include "socketworks.h"
 #include "stream.h"
@@ -36,7 +35,7 @@
 #include <unordered_set>
 #include <vector>
 
-char *get_adapter_name(int aid, char *dest, int max_size);
+std::string get_adapter_name(int aid);
 int get_adapter_ccerrs(int aid);
 int get_adapter_ccerrs2(int aid);
 int get_adapter_decerrs(int aid);
@@ -182,21 +181,15 @@ int test_describe_adapter_large_plp_ds() {
     return 0;
 }
 
-// At most max_size bytes, and an empty name without an adapter.
-int test_get_adapter_name_bounded() {
-    adapter ad = {};
+int test_get_adapter_name() {
+    adapter ad{};
     a[0] = &ad;
-    char buf[48];
-    ad.adapter_name = std::string(100, 'x');
-    memset(buf, 'C', sizeof(buf));
-    get_adapter_name(0, buf, 32);
-    ASSERT(strlen(buf) == 31, "name cut to max_size - 1");
-    ASSERT(buf[32] == 'C', "nothing written past max_size");
-
+    ad.adapter_name.assign(1200, 'x');
+    const auto name = get_adapter_name(0);
     a[0] = nullptr;
-    memset(buf, 'C', sizeof(buf));
-    get_adapter_name(0, buf, 32);
-    ASSERT(buf[0] == 0, "no adapter, empty name");
+
+    ASSERT(name == ad.adapter_name, "name survives beyond the old buffer");
+    ASSERT(get_adapter_name(0).empty(), "no adapter, empty name");
     return 0;
 }
 
@@ -660,14 +653,14 @@ int test_get_adapter_ccerrs() {
                  "ccerrs sums cc_err of all ACTIVE pids");
 
     // The web interface reads ad_ccerr from the adapter symbols.
-    _symbols *cc = nullptr;
-    for (_symbols *s = adapters_sym; s->name; s++)
-        if (std::string_view(s->name) == "ad_ccerr")
-            cc = s;
-    ASSERT(cc != nullptr, "ad_ccerr is registered for the web interface");
-    ASSERT(cc->type == VAR_FUNCTION_INT, "ad_ccerr is an int function var");
-    get_data_int fun = reinterpret_cast<get_data_int>(cc->addr);
-    ASSERT_EQUAL(fun(0), 81, "ad_ccerr reads get_adapter_ccerrs");
+    const auto cc =
+        std::ranges::find(adapters_sym, "ad_ccerr", &StateField::name);
+    ASSERT(cc != adapters_sym.end(),
+           "ad_ccerr is registered for the web interface");
+    const auto value = cc->read(0);
+    ASSERT(std::holds_alternative<std::int64_t>(value), "ad_ccerr is numeric");
+    ASSERT_EQUAL(std::get<std::int64_t>(value), 81,
+                 "ad_ccerr reads get_adapter_ccerrs");
 
     a[0] = nullptr;
     ASSERT_EQUAL(get_adapter_ccerrs(0), 0, "no adapter, no ccerrs");
@@ -695,14 +688,14 @@ int test_get_adapter_ccerrs2() {
                  "ccerrs2 sums cc_err2 of all ACTIVE pids");
 
     // The web interface reads ad_ccerr2 from the adapter symbols.
-    _symbols *cc2 = nullptr;
-    for (_symbols *s = adapters_sym; s->name; s++)
-        if (std::string_view(s->name) == "ad_ccerr2")
-            cc2 = s;
-    ASSERT(cc2 != nullptr, "ad_ccerr2 is registered for the web interface");
-    ASSERT(cc2->type == VAR_FUNCTION_INT, "ad_ccerr2 is an int function var");
-    get_data_int fun = reinterpret_cast<get_data_int>(cc2->addr);
-    ASSERT_EQUAL(fun(0), 57, "ad_ccerr2 reads get_adapter_ccerrs2");
+    const auto cc2 =
+        std::ranges::find(adapters_sym, "ad_ccerr2", &StateField::name);
+    ASSERT(cc2 != adapters_sym.end(),
+           "ad_ccerr2 is registered for the web interface");
+    const auto value = cc2->read(0);
+    ASSERT(std::holds_alternative<std::int64_t>(value), "ad_ccerr2 is numeric");
+    ASSERT_EQUAL(std::get<std::int64_t>(value), 57,
+                 "ad_ccerr2 reads get_adapter_ccerrs2");
 
     a[0] = nullptr;
     ASSERT_EQUAL(get_adapter_ccerrs2(0), 0, "no adapter, no ccerrs2");
@@ -752,14 +745,14 @@ int test_get_adapter_decerrs() {
                  "decerrs sums dec_err of all ACTIVE pids");
 
     // The web interface reads ad_decerr from the adapter symbols.
-    _symbols *dec = nullptr;
-    for (_symbols *s = adapters_sym; s->name; s++)
-        if (std::string_view(s->name) == "ad_decerr")
-            dec = s;
-    ASSERT(dec != nullptr, "ad_decerr is registered for the web interface");
-    ASSERT(dec->type == VAR_FUNCTION_INT, "ad_decerr is an int function var");
-    get_data_int fun = reinterpret_cast<get_data_int>(dec->addr);
-    ASSERT_EQUAL(fun(0), 90, "ad_decerr reads get_adapter_decerrs");
+    const auto dec =
+        std::ranges::find(adapters_sym, "ad_decerr", &StateField::name);
+    ASSERT(dec != adapters_sym.end(),
+           "ad_decerr is registered for the web interface");
+    const auto value = dec->read(0);
+    ASSERT(std::holds_alternative<std::int64_t>(value), "ad_decerr is numeric");
+    ASSERT_EQUAL(std::get<std::int64_t>(value), 90,
+                 "ad_decerr reads get_adapter_decerrs");
 
     a[0] = nullptr;
     ASSERT_EQUAL(get_adapter_decerrs(0), 0, "no adapter, no decerrs");
@@ -1013,8 +1006,7 @@ int main() {
               "test describe_adapter with ten-digit plp and ds");
     TEST_FUNC(test_set_absolute_src_bounds(),
               "test set_absolute_src adapter bounds");
-    TEST_FUNC(test_get_adapter_name_bounded(),
-              "test get_adapter_name stays within max_size");
+    TEST_FUNC(test_get_adapter_name(), "test full adapter name");
     TEST_FUNC(test_tune_flushes_dvr_in_read_dmx(),
               "test tune() leaves the DVR buffer flush to read_dmx()");
     TEST_FUNC(test_find_pid_unsorted(),

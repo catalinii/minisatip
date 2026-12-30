@@ -21,21 +21,21 @@
  */
 #include "symbols.h"
 
-#include "stdlib.h"
-
-// Define all symbols
-_symbols *sym[] = {adapters_sym, stream_sym, minisatip_sym,
+std::span<const std::span<const StateField>> state_fields() {
+    static const std::span<const StateField> groups[] = {
+        adapters_sym, stream_sym, minisatip_sym,
 #ifndef DISABLE_DVBCA
-                   ca_sym,
+        ca_sym,
 #endif
 #ifndef DISABLE_DVBAPI
-                   dvbapi_sym,
+        dvbapi_sym,
 #endif
 #ifndef DISABLE_SATIPCLIENT
-                   satipc_sym,
+        satipc_sym,
 #endif
 #ifndef DISABLE_PMT
-                   pmt_sym,
+        pmt_sym,
 #endif
-
-                   NULL};
+    };
+    return groups;
+}

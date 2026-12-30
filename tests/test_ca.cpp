@@ -806,29 +806,22 @@ int test_get_authdata_filename() {
 }
 
 int test_get_ca_caids_string() {
-    char caid_string[64];
     ca_devices[0] = alloc_ca_device();
 
     // No CAIDs
     ca_devices[0]->caids = 0;
-    get_ca_caids_string(0, caid_string, 64);
-    LOG("CAID string: %s", caid_string);
-    ASSERT(strcmp(caid_string, "") == 0, "invalid empty CAID string");
+    ASSERT(get_ca_caids_string(0) == "", "invalid empty CAID string");
 
     // One CAID
     ca_devices[0]->caids = 1;
     ca_devices[0]->caid[0] = 0x0B00;
-    get_ca_caids_string(0, caid_string, 64);
-    LOG("CAID string: %s", caid_string);
-    ASSERT(strcmp(caid_string, "0B00") == 0, "invalid single CAID string");
+    ASSERT(get_ca_caids_string(0) == "0B00", "invalid single CAID string");
 
     // Multiple CAIDs
     ca_devices[0]->caids = 3;
     ca_devices[0]->caid[1] = 0x0B01;
     ca_devices[0]->caid[2] = 0x0B02;
-    get_ca_caids_string(0, caid_string, 64);
-    LOG("CAID string: %s", caid_string);
-    ASSERT(strcmp(caid_string, "0B00, 0B01, 0B02") == 0,
+    ASSERT(get_ca_caids_string(0) == "0B00, 0B01, 0B02",
            "invalid single CAID string");
 
     free(ca_devices[0]);

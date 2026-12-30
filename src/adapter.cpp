@@ -28,13 +28,13 @@
 #include <sys/types.h>
 #include <time.h>
 #include <unistd.h>
+#include <utility>
 // #include <linux/ioctl.h>
 
 #include <sys/ioctl.h>
 
 #include "adapter.h"
 #include "api/symbols.h"
-#include "api/variables.h"
 #include "dvb.h"
 #include "dvbapi.h"
 #include "pmt.h"
@@ -2342,6 +2342,27 @@ int signal_thread(sockets *s __attribute__((unused))) {
     return 0;
 }
 
+static std::string adapter_pids(int aid) {
+    const auto *ad = get_adapter_nw(aid);
+    if (!ad)
+        return {};
+
+    std::string result;
+    for (const auto &entry : ad->pids) {
+        if (entry.flags != PID_STATE_ACTIVE && entry.flags != PID_STATE_NEW)
+            continue;
+
+        if (!result.empty())
+            result += ',';
+        if (entry.pid == 8192) {
+            result += "all";
+            break;
+        }
+        result += std::to_string(entry.pid);
+    }
+    return result.empty() ? "none" : std::move(result);
+}
+
 char *get_adapter_pids(int aid, char *dest, int max_size) {
     int len = 0;
     int i;
@@ -2369,35 +2390,26 @@ char *get_adapter_pids(int aid, char *dest, int max_size) {
     return dest;
 }
 
-char *get_all_delsys(int aid, char *dest, int max_size) {
-    int i, len;
-    adapter *ad = get_adapter_nw(aid);
-    dest[0] = 0;
-    len = 0;
+static std::string get_all_delsys(int aid) {
+    const auto *ad = get_adapter_nw(aid);
     if (!ad)
-        return dest;
+        return {};
 
-    for (i = 0; i < MAX_DELSYS; i++)
-        if (ad->sys[i] > 0)
-            strlcatf(dest, max_size, len, "%s,",
-                     fe_delsys_map.reverse_lookup(ad->sys[i]).data());
-
-    if (len > 0)
-        dest[len - 1] = 0;
-
-    return dest;
+    std::string result;
+    bool first = true;
+    for (const auto system : ad->sys) {
+        if (system <= 0)
+            continue;
+        if (!std::exchange(first, false))
+            result += ',';
+        result += fe_delsys_map.reverse_lookup(system);
+    }
+    return result;
 }
 
-char *get_adapter_name(int aid, char *dest, int max_size) {
-    adapter *ad = get_configured_adapter_nw(aid);
-    dest[0] = 0;
-    if (!ad)
-        return dest;
-
-    _strncpy(dest, ad->adapter_name.c_str(),
-             std::min(max_size, (int)ad->adapter_name.length() + 1));
-
-    return dest;
+std::string get_adapter_name(int aid) {
+    const auto *ad = get_configured_adapter_nw(aid);
+    return ad ? ad->adapter_name : std::string{};
 }
 
 int get_adapter_ccerrs(int aid) {
@@ -2525,66 +2537,60 @@ int get_adapter_fn(int aid) {
     return ad ? ad->fn : 0;
 }
 
-_symbols adapters_sym[] = {
-    {"ad_enabled", VAR_FUNCTION_INT, (void *)&get_adapter_enabled, 0,
-     MAX_ADAPTERS, 0},
-    {"ad_type", VAR_FUNCTION_INT, (void *)&get_adapter_type, 0, MAX_ADAPTERS,
-     0},
-    {"ad_pos", VAR_FUNCTION_INT, (void *)&get_adapter_diseqc, 0, MAX_ADAPTERS,
-     0},
-    {"ad_freq", VAR_FUNCTION_INT, (void *)&get_adapter_freq, 1.f / 1000,
-     MAX_ADAPTERS, 0},
-    {"ad_strength", VAR_FUNCTION_INT, (void *)&get_adapter_strength, 0,
-     MAX_ADAPTERS, 0},
-    {"ad_snr", VAR_FUNCTION_INT, (void *)&get_adapter_snr, 0, MAX_ADAPTERS, 0},
-    {"ad_db", VAR_FUNCTION_INT, (void *)&get_adapter_db, 0, MAX_ADAPTERS, 0},
-    {"ad_ber", VAR_FUNCTION_INT, (void *)&get_adapter_ber, 0, MAX_ADAPTERS, 0},
-    {"ad_pol", VAR_FUNCTION_INT, (void *)&get_adapter_pol, 0, MAX_ADAPTERS, 0},
-    {"ad_sr", VAR_FUNCTION_INT, (void *)&get_adapter_sr, 1.f / 1000,
-     MAX_ADAPTERS, 0},
-    {"ad_bw", VAR_FUNCTION_INT, (void *)&get_adapter_bw, 1.f / 1000,
-     MAX_ADAPTERS, 0},
-    {"ad_stream", VAR_FUNCTION_INT, (void *)&get_adapter_plp_isi, 0,
-     MAX_ADAPTERS, 0},
-    {"ad_fe", VAR_FUNCTION_INT, (void *)&get_adapter_fe, 0, MAX_ADAPTERS, 0},
-    {"ad_master", VAR_FUNCTION_INT, (void *)&get_adapter_master, 0,
-     MAX_ADAPTERS, 0},
-    {"ad_sidcount", VAR_FUNCTION_INT, (void *)&get_adapter_sidcount, 0,
-     MAX_ADAPTERS, 0},
-    {"ad_phyad", VAR_FUNCTION_INT, (void *)&get_adapter_pa, 0, MAX_ADAPTERS, 0},
-    {"ad_phyfd", VAR_FUNCTION_INT, (void *)&get_adapter_fn, 0, MAX_ADAPTERS, 0},
-    {"ad_sys", VAR_FUNCTION_INT, (void *)&get_adapter_sys, 0, MAX_ADAPTERS, 0},
-    {"ad_mtype", VAR_FUNCTION_INT, (void *)&get_adapter_mtype, 0, MAX_ADAPTERS,
-     0},
+namespace {
+const StateField adapters_fields[] = {
+    {"ad_enabled", MAX_ADAPTERS, get_adapter_enabled},
+    {"ad_type", MAX_ADAPTERS, get_adapter_type},
+    {"ad_pos", MAX_ADAPTERS, get_adapter_diseqc},
+    {"ad_freq", MAX_ADAPTERS,
+     [](int i) {
+         return static_cast<int>(static_cast<float>(get_adapter_freq(i)) *
+                                 (1.f / 1000));
+     }},
+    {"ad_strength", MAX_ADAPTERS, get_adapter_strength},
+    {"ad_snr", MAX_ADAPTERS, get_adapter_snr},
+    {"ad_db", MAX_ADAPTERS, get_adapter_db},
+    {"ad_ber", MAX_ADAPTERS, get_adapter_ber},
+    {"ad_pol", MAX_ADAPTERS, get_adapter_pol},
+    {"ad_sr", MAX_ADAPTERS,
+     [](int i) {
+         return static_cast<int>(static_cast<float>(get_adapter_sr(i)) *
+                                 (1.f / 1000));
+     }},
+    {"ad_bw", MAX_ADAPTERS,
+     [](int i) {
+         return static_cast<int>(static_cast<float>(get_adapter_bw(i)) *
+                                 (1.f / 1000));
+     }},
+    {"ad_stream", MAX_ADAPTERS, get_adapter_plp_isi},
+    {"ad_fe", MAX_ADAPTERS, get_adapter_fe},
+    {"ad_master", MAX_ADAPTERS, get_adapter_master},
+    {"ad_sidcount", MAX_ADAPTERS, get_adapter_sidcount},
+    {"ad_phyad", MAX_ADAPTERS, get_adapter_pa},
+    {"ad_phyfd", MAX_ADAPTERS, get_adapter_fn},
+    {"ad_sys", MAX_ADAPTERS, get_adapter_sys},
+    {"ad_mtype", MAX_ADAPTERS, get_adapter_mtype},
+    {"ad_t2id", MAX_ADAPTERS, get_adapter_t2id},
+    {"ad_c2tft", MAX_ADAPTERS, get_adapter_c2tft},
+    {"ad_plp", MAX_ADAPTERS, get_adapter_ds},
+    {"ad_plsc", MAX_ADAPTERS, get_adapter_pls_code},
+    {"ad_sm", MAX_ADAPTERS, get_adapter_sm},
+    {"ad_gi", MAX_ADAPTERS, get_adapter_gi},
+    {"ad_allsys", MAX_ADAPTERS, get_all_delsys},
+    {"ad_pids", MAX_ADAPTERS, adapter_pids},
+    {"ad_ccerr", MAX_ADAPTERS, get_adapter_ccerrs},
+    {"ad_ccerr2", MAX_ADAPTERS, get_adapter_ccerrs2},
+    {"ad_decerr", MAX_ADAPTERS, get_adapter_decerrs},
+    state_scalar("tuner_s2", [] { return tuner_s2; }),
+    state_scalar("tuner_t2", [] { return tuner_t2; }),
+    state_scalar("tuner_c2", [] { return tuner_c2; }),
+    state_scalar("tuner_t", [] { return tuner_t; }),
+    state_scalar("tuner_c", [] { return tuner_c; }),
+    state_scalar("tuner_ac", [] { return tuner_ac; }),
+    state_scalar("tuner_at", [] { return tuner_at; }),
+    {"ad_disabled", MAX_ADAPTERS, [](int i) { return disabled[i]; }},
+    {"ad_adapter_names", MAX_ADAPTERS, get_adapter_name},
+};
+} // namespace
 
-    {"ad_t2id", VAR_FUNCTION_INT, (void *)&get_adapter_t2id, 0, MAX_ADAPTERS,
-     0},
-    {"ad_c2tft", VAR_FUNCTION_INT, (void *)&get_adapter_c2tft, 0, MAX_ADAPTERS,
-     0},
-    {"ad_plp", VAR_FUNCTION_INT, (void *)&get_adapter_ds, 0, MAX_ADAPTERS, 0},
-    {"ad_plsc", VAR_FUNCTION_INT, (void *)&get_adapter_pls_code, 0,
-     MAX_ADAPTERS, 0},
-    {"ad_sm", VAR_FUNCTION_INT, (void *)&get_adapter_sm, 0, MAX_ADAPTERS, 0},
-    {"ad_gi", VAR_FUNCTION_INT, (void *)&get_adapter_gi, 0, MAX_ADAPTERS, 0},
-
-    {"ad_allsys", VAR_FUNCTION_STRING, (void *)&get_all_delsys, 0, MAX_ADAPTERS,
-     0},
-    {"ad_pids", VAR_FUNCTION_STRING, (void *)&get_adapter_pids, 0, MAX_ADAPTERS,
-     0},
-    {"ad_ccerr", VAR_FUNCTION_INT, (void *)&get_adapter_ccerrs, 0, MAX_ADAPTERS,
-     0},
-    {"ad_ccerr2", VAR_FUNCTION_INT, (void *)&get_adapter_ccerrs2, 0,
-     MAX_ADAPTERS, 0},
-    {"ad_decerr", VAR_FUNCTION_INT, (void *)&get_adapter_decerrs, 0,
-     MAX_ADAPTERS, 0},
-    {"tuner_s2", VAR_INT, &tuner_s2, 1, 0, 0},
-    {"tuner_t2", VAR_INT, &tuner_t2, 1, 0, 0},
-    {"tuner_c2", VAR_INT, &tuner_c2, 1, 0, 0},
-    {"tuner_t", VAR_INT, &tuner_t, 1, 0, 0},
-    {"tuner_c", VAR_INT, &tuner_c, 1, 0, 0},
-    {"tuner_ac", VAR_INT, &tuner_ac, 1, 0, 0},
-    {"tuner_at", VAR_INT, &tuner_at, 1, 0, 0},
-    {"ad_disabled", VAR_ARRAY_INT8, disabled, 1, MAX_ADAPTERS, 0},
-    {"ad_adapter_names", VAR_FUNCTION_STRING, (void *)&get_adapter_name, 0,
-     MAX_ADAPTERS, 0},
-    {NULL, 0, NULL, 0, 0, 0}};
+constinit const std::span<const StateField> adapters_sym{adapters_fields};
