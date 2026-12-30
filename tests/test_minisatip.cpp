@@ -49,20 +49,13 @@ int test_get_command_line_string() {
     return 0;
 }
 
-int test_version_var_eval() {
-    ASSERT(app_version[0] != '\0', "version should not be empty");
-
-    char var[] = "$version$";
-    int len = is_var(var);
-    ASSERT(len > 0, "$version$ should be recognized as a variable");
-
-    char dest[256];
-    memset(dest, 0, sizeof(dest));
-    int nb = var_eval(var, len, dest, sizeof(dest) - 1);
-    ASSERT(nb > 0, "var_eval should produce output for $version$");
-    ASSERT(strcmp(dest, app_version) == 0,
-           "$version$ should expand to the version string");
-
+int test_satip_xml_template() {
+    const auto rendered = render_satip_xml(
+        "<modelNumber>$version$</modelNumber><cap>DVBS2-$tuner_s2$</cap>");
+    ASSERT(rendered.contains(std::string{"<modelNumber>"} + app_version +
+                             "</modelNumber>"),
+           "SAT>IP XML should contain the version");
+    ASSERT(rendered.contains("<cap>DVBS2-0</cap>"), "SAT>IP tuner count");
     return 0;
 }
 
@@ -337,7 +330,7 @@ int test_incomplete_and_invalid_requests() {
 int main() {
     TEST_FUNC(test_get_command_line_string(), "test get_command_line_string()");
     TEST_FUNC(test_log_module_mask(), "test -l/-v module name to log bit");
-    TEST_FUNC(test_version_var_eval(), "test $version$ expansion");
+    TEST_FUNC(test_satip_xml_template(), "test SAT>IP XML expansion");
     TEST_FUNC(test_escape_json_string(), "test escape_json_string()");
     TEST_FUNC(test_incomplete_and_invalid_requests(), "test request framing");
     TEST_FUNC(test_read_http_state_json(), "test GET /state.json");

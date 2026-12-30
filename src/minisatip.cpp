@@ -20,7 +20,7 @@
 
 #include "minisatip.h"
 #include "adapter.h"
-#include "api/symbols.h"
+#include "api/status.h"
 #include "api/variables.h"
 #include "dvb.h"
 #include "pmt.h"
@@ -1684,9 +1684,15 @@ int read_http(sockets *s) {
             http_response(s, 200, ctype, NULL, 0, 0);
             return 0;
         }
-        if (strstr(ctype, "html") || strstr(ctype, "xml")) {
-            process_file(s, f, nl, ctype);
+        if (std::string_view{ctype}.contains("xml")) {
+            const auto rendered_xml = render_satip_xml(
+                std::string_view(f, static_cast<std::size_t>(nl)));
             closefile(f, nl);
+            if (std::in_range<int>(rendered_xml.size()))
+                http_response(s, 200, ctype, rendered_xml.data(), 0,
+                              static_cast<int>(rendered_xml.size()));
+            else
+                http_response(s, 500, nullptr, nullptr, 0, 0);
             return 0;
         }
 
@@ -2201,71 +2207,3 @@ void http_response(sockets *s, int rc, const char *ah, const char *desc,
     }
     sockets_writev_prio(s->id, iov, binary ? 2 : 1, 1);
 }
-
-#ifndef DISABLE_PMT
-int has_pmt = 1;
-#else
-int has_pmt = 0;
-#endif
-
-namespace {
-struct ServerStatus {
-    int has_pmt{}, bootid{}, deviceid{}, http_port{}, run_user{}, run_pid{};
-    std::string name_app, http_host, uuid, rtsp_host, datetime_compile;
-    std::string datetime_start, datetime_current, time_running, version,
-        command_line;
-};
-
-std::string copy_option(const char *value) { return value ? value : ""; }
-
-ServerStatus capture_server(int) {
-    // Preserve how many command-line bytes the status API exposes.
-    constexpr std::size_t max_command_line_bytes = 1022;
-    const std::string_view command_line =
-        opts.command_line ? opts.command_line : "";
-    return {.has_pmt = has_pmt,
-            .bootid = opts.bootid,
-            .deviceid = opts.device_id,
-            .http_port = opts.http_port,
-            .run_user = opts.run_user,
-            .run_pid = opts.run_pid,
-            .name_app = copy_option(opts.name_app),
-            .http_host = copy_option(opts.http_host),
-            .uuid = state_text(opts.uuid),
-            .rtsp_host = copy_option(opts.rtsp_host),
-            .datetime_compile = copy_option(opts.datetime_compile),
-            .datetime_start = copy_option(opts.datetime_start),
-            .datetime_current = copy_option(opts.datetime_current),
-            .time_running = copy_option(opts.time_running),
-            .version = state_text(app_version),
-            .command_line =
-                std::string(command_line.substr(0, max_command_line_bytes))};
-}
-
-constexpr StateMember<ServerStatus> server_columns[] = {
-    StateMember<ServerStatus>::field<&ServerStatus::has_pmt>("has_pmt"),
-    StateMember<ServerStatus>::field<&ServerStatus::name_app>("name_app"),
-    StateMember<ServerStatus>::field<&ServerStatus::http_host>("http_host"),
-    StateMember<ServerStatus>::field<&ServerStatus::uuid>("uuid"),
-    StateMember<ServerStatus>::field<&ServerStatus::bootid>("bootid"),
-    StateMember<ServerStatus>::field<&ServerStatus::deviceid>("deviceid"),
-    StateMember<ServerStatus>::field<&ServerStatus::http_port>("http_port"),
-    StateMember<ServerStatus>::field<&ServerStatus::rtsp_host>("rtsp_host"),
-    StateMember<ServerStatus>::field<&ServerStatus::datetime_compile>(
-        "datetime_compile"),
-    StateMember<ServerStatus>::field<&ServerStatus::datetime_start>(
-        "datetime_start"),
-    StateMember<ServerStatus>::field<&ServerStatus::datetime_current>(
-        "datetime_current"),
-    StateMember<ServerStatus>::field<&ServerStatus::time_running>(
-        "time_running"),
-    StateMember<ServerStatus>::field<&ServerStatus::run_user>("run_user"),
-    StateMember<ServerStatus>::field<&ServerStatus::run_pid>("run_pid"),
-    StateMember<ServerStatus>::field<&ServerStatus::version>("version"),
-    StateMember<ServerStatus>::field<&ServerStatus::command_line>(
-        "command_line"),
-};
-} // namespace
-
-constinit const StateGroup server_status =
-    StateExport<capture_server, server_columns>::group("server", "");

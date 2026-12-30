@@ -20,7 +20,7 @@
 
 #include "pmt.h"
 #include "adapter.h"
-#include "api/symbols.h"
+#include "api/status.h"
 #include "dvb.h"
 #include "dvbapi.h"
 #include "minisatip.h"
@@ -2937,7 +2937,7 @@ std::string get_channel_for_adapter(int aid) {
             continue;
         if (!result.empty())
             result += ',';
-        result += state_text(pmt->name);
+        result += status_text(pmt->name);
     }
     return result;
 }

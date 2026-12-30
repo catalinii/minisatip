@@ -385,7 +385,7 @@
 				return '';
 
 			const previousAdapters = new Map(oldstate.adapters.map(adapter => [adapter.id, adapter]));
-			const caByAdapter = new Map((state.ca_devices ?? []).map(device => [device.id, device]));
+			const caByAdapter = new Map(state.ca_devices.map(device => [device.id, device]));
 			const server = state.server;
 
 			var myTable = "<table id='myTable' class='display cell-border compact' cellspacing='0' width='100%'>";
@@ -602,7 +602,7 @@
 
 				// CRYPT
 				myTable += "<td class=''><small>";
-				for (const key of state.keys ?? []) {
+				for (const key of state.keys) {
 					if (key.enabled == 1 && key.adapter == i) {
 						myTable += "CHANNEL: " + key.channel + "<br />";
 						myTable += "SYSTEM: " + key.cardsystem + "<br />";
@@ -617,7 +617,7 @@
 					}
 				}
 
-				// CA support is optional so the keys may not be present in the state
+				// The CA list is empty when support is unavailable.
 				const ca = caByAdapter.get(i);
 				if (ca?.enabled == 1) {
 					myTable += '<b>CAM:</b> ' + ca.ci_name + '<br />';

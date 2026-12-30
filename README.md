@@ -339,8 +339,8 @@ rm -rf minisatip
 ## Status API
 
 `GET /state.json` returns `server` and `tuners` objects, plus arrays of
-`adapters` and `streams`. Features enabled at build time can add `keys` and
-`ca_devices` arrays or additional adapter fields.
+`adapters` and `streams`. The `keys` and `ca_devices` arrays are empty when
+those features are unavailable.
 
 Each array contains objects with an explicit `id`. Unallocated slots are
 omitted, so consumers should use IDs and `stream.adapter` to associate
@@ -348,9 +348,11 @@ records. This replaces the previous parallel arrays such as `ad_freq`
 and `st_adapter`. Deploy the updated `status.html` and `satfinder.html`
 together with the binary.
 
-Each subsystem collects its state into a separate struct. A field can name a
-data member or a computed method, and both use the same serialization path
-in [src/api/state_json.cpp](src/api/state_json.cpp).
+Each subsystem collects the public values into a plain struct.
+[src/api/state_json.cpp](src/api/state_json.cpp) lists the fields to serialize
+with nlohmann/json. Custom HTML pages can read `/state.json` in JavaScript.
+The server serves HTML as static files and still substitutes the fields used
+by the bundled SAT>IP XML template.
 
 ## Contributing
 

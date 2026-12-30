@@ -20,65 +20,38 @@
  *
  */
 #include "api/variables.h"
-#include "api/symbols.h"
+#include "api/status.h"
+#include "minisatip.h"
 #include "utils.h"
 #include "utils/logging/logging.h"
-#include <concepts>
-#include <ranges>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
-int var_eval(const char *orig, int len, char *dest, int max_len) {
-    if (len < 1 || max_len <= 0)
-        return 0;
+std::string render_satip_xml(std::string_view xml) {
+    const auto tuners = collect_tuner_status();
+    const std::pair<std::string_view, std::string> replacements[] = {
+        {"$version$", app_version},
+        {"$uuid$", opts.uuid},
+        {"$http_host$", opts.http_host ? opts.http_host : ""},
+        {"$tuner_s2$", std::to_string(tuners.s2)},
+        {"$tuner_t2$", std::to_string(tuners.t2)},
+        {"$tuner_c2$", std::to_string(tuners.c2)},
+        {"$tuner_t$", std::to_string(tuners.t)},
+        {"$tuner_c$", std::to_string(tuners.c)},
+        {"$tuner_ac$", std::to_string(tuners.ac)},
+        {"$tuner_at$", std::to_string(tuners.at)},
+    };
 
-    const std::string_view variable(orig + 1, static_cast<size_t>(len - 1));
-    for (const auto &group : state_groups()) {
-        if (!variable.starts_with(group.prefix))
-            continue;
-        const auto suffix = variable.substr(group.prefix.size());
-        for (std::size_t column :
-             std::views::iota(std::size_t{}, group.fields.size())) {
-            const auto name = group.fields[column].variable;
-            if (!suffix.starts_with(name))
-                continue;
-
-            const int index =
-                group.slots ? parse_int(suffix.substr(name.size())) : 0;
-            if (group.slots && (index < 0 || index >= group.slots))
-                continue;
-
-            auto text = std::visit(
-                [](auto value) -> std::string {
-                    if constexpr (std::same_as<decltype(value), std::string>)
-                        return value;
-                    else
-                        return std::to_string(value);
-                },
-                group.read_field(index, column));
-            const auto count =
-                std::min(text.size(), static_cast<size_t>(max_len - 1));
-            std::ranges::copy(std::string_view{text}.substr(0, count), dest);
-            dest[count] = '\0';
-            return static_cast<int>(count);
+    std::string result{xml};
+    for (const auto &[token, value] : replacements) {
+        auto pos = result.find(token);
+        while (pos != std::string::npos) {
+            result.replace(pos, token.size(), value);
+            pos = result.find(token, pos + value.size());
         }
     }
-    return 0;
-}
-
-int is_var(const char *s) {
-    constexpr int max_variable_length = 20;
-    int i = 0;
-    if (*s != '$')
-        return 0;
-    while (s[++i] != 0) {
-        if (s[i] == '$')
-            return i;
-        if (i >= max_variable_length)
-            return 0;
-    }
-    return 0;
+    return result;
 }
 
 int escape_json_string(char *dest, int dl, char *src, int sl) {

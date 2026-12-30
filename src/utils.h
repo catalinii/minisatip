@@ -90,7 +90,6 @@ std::string_view strip(std::string_view s);
 void set_signal_handler(char *argv0);
 int becomeDaemon();
 char *readfile(std::string_view fn, char *ctype, int *len);
-void process_file(void *sock, char *s, int len, char *ctype);
 int closefile(char *mem, int len);
 
 pthread_t start_new_thread(char *name);

@@ -19,7 +19,7 @@
  */
 #include "stream.h"
 #include "adapter.h"
-#include "api/symbols.h"
+#include "api/status.h"
 #include "dvb.h"
 #include "minisatip.h"
 #include "pmt.h"
@@ -1528,12 +1528,8 @@ int get_stream_rport(int s_id) {
     return get_sockaddr_port(sid->sa);
 }
 
-static std::string get_stream_protocol(int s_id) {
-    const auto *s = get_sid_nw(s_id);
-    if (!s)
-        return {};
-
-    switch (s->type) {
+static std::string_view stream_protocol(int type) {
+    switch (type) {
     case STREAM_HTTP:
         return "HTTP";
     case STREAM_RTSP_UDP:
@@ -1547,18 +1543,14 @@ static std::string get_stream_protocol(int s_id) {
     }
 }
 
-static std::string stream_pids(int s_id) {
-    const auto *s = get_sid_nw(s_id);
-    if (!s)
-        return {};
-
-    auto *ad = get_adapter(s->adapter);
+static std::string stream_pids(const streams &stream, int id) {
+    auto *ad = get_adapter(stream.adapter);
     if (!ad)
         return {};
 
     std::string result;
     for (auto &entry : ad->pids) {
-        if (entry.flags != PID_STATE_ACTIVE || !entry.has_stream(s_id))
+        if (entry.flags != PID_STATE_ACTIVE || !entry.has_stream(id))
             continue;
         if (!result.empty())
             result += ',';
@@ -1598,72 +1590,34 @@ char *get_stream_pids(int s_id, char *dest, int max_size) {
     return dest;
 }
 
-static std::string stream_rhost(int id) {
-    std::array<char, INET6_ADDRSTRLEN> host{};
-    get_stream_rhost(id, host.data(), static_cast<int>(host.size()));
-    return host.data();
-}
+std::vector<StreamStatus> collect_stream_status() {
+    std::vector<StreamStatus> result;
+    for (int id : std::views::iota(0, MAX_STREAMS)) {
+        const auto *slot = streams_pool[static_cast<std::size_t>(id)];
+        if (!slot)
+            continue;
 
-int get_stream_overflow(int s_id) {
-    streams *sid = get_sid_nw(s_id);
-    if (!sid)
-        return 0;
-    sockets *s = get_sockets(sid->rsock_id);
-    return s ? s->overflow : -1;
-}
-
-int get_stream_buffered_size(int s_id) {
-    streams *sid = get_sid_nw(s_id);
-    if (!sid)
-        return 0;
-    sockets *s = get_sockets(sid->rsock_id);
-    if (!s)
-        return 0;
-    return static_cast<int>(queued_bytes(s));
-}
-
-namespace {
-struct StreamStatus {
-    bool present{};
-    int enabled{}, play{}, adapter{}, rport{}, overflow{}, buffered{};
-    std::string useragent, rhost, proto, pids;
-};
-
-StreamStatus capture_stream(int id) {
-    const auto *slot = streams_pool[static_cast<std::size_t>(id)];
-    if (!slot)
-        return {};
-    StreamStatus status;
-    status.present = true;
-    status.enabled = slot->enabled.load();
-    status.play = slot->do_play;
-    status.adapter = slot->adapter.load();
-    status.useragent = state_text(slot->useragent);
-    if (status.enabled) {
-        status.rhost = stream_rhost(id);
-        status.rport = get_stream_rport(id);
-        status.proto = get_stream_protocol(id);
-        status.pids = stream_pids(id);
-        status.overflow = get_stream_overflow(id);
-        status.buffered = get_stream_buffered_size(id);
+        StreamStatus status{};
+        status.id = id;
+        status.enabled = slot->enabled.load();
+        status.play = slot->do_play;
+        status.adapter = slot->adapter.load();
+        status.useragent = status_text(slot->useragent);
+        if (status.enabled) {
+            const auto address = slot->sa;
+            std::array<char, INET6_ADDRSTRLEN> host{};
+            get_sockaddr_host(address, host.data(),
+                              static_cast<socklen_t>(host.size()));
+            status.rhost = host.data();
+            status.rport = get_sockaddr_port(address);
+            status.proto = stream_protocol(slot->type);
+            status.pids = stream_pids(*slot, id);
+            auto *socket = get_sockets(slot->rsock_id);
+            status.overflow = socket ? socket->overflow : -1;
+            if (socket)
+                status.buffered = static_cast<int>(queued_bytes(socket));
+        }
+        result.push_back(std::move(status));
     }
-    return status;
+    return result;
 }
-
-constexpr StateMember<StreamStatus> stream_columns[] = {
-    StateMember<StreamStatus>::field<&StreamStatus::enabled>("enabled"),
-    StateMember<StreamStatus>::field<&StreamStatus::play>("play"),
-    StateMember<StreamStatus>::field<&StreamStatus::adapter>("adapter"),
-    StateMember<StreamStatus>::field<&StreamStatus::useragent>("useragent"),
-    StateMember<StreamStatus>::field<&StreamStatus::rhost>("rhost"),
-    StateMember<StreamStatus>::field<&StreamStatus::rport>("rport"),
-    StateMember<StreamStatus>::field<&StreamStatus::proto>("proto"),
-    StateMember<StreamStatus>::field<&StreamStatus::pids>("pids"),
-    StateMember<StreamStatus>::field<&StreamStatus::overflow>("overflow"),
-    StateMember<StreamStatus>::field<&StreamStatus::buffered>("buffered"),
-};
-} // namespace
-
-constinit const StateGroup stream_status =
-    StateExport<capture_stream, stream_columns>::group("streams", "st_",
-                                                       MAX_STREAMS);

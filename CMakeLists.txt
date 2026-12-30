@@ -261,7 +261,6 @@ set(MINISATIP_SOURCES
     src/httpc.cpp
     src/opts.cpp
     src/utils.cpp
-    src/api/symbols.cpp
     src/api/state_json.cpp
     src/api/variables.cpp
     src/utils/dvb/dvb_support.cpp

@@ -19,7 +19,7 @@
  */
 
 #include "adapter.h"
-#include "api/symbols.h"
+#include "api/status.h"
 #include "minisatip.h"
 #include "socketworks.h"
 #include "stream.h"
@@ -27,6 +27,7 @@
 #include "utils/testing.h"
 
 #include <linux/dvb/frontend.h>
+#include <optional>
 #include <string.h>
 #include <string_view>
 #include <sys/socket.h>
@@ -35,10 +36,6 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
-
-int get_adapter_ccerrs(int aid);
-int get_adapter_ccerrs2(int aid);
-int get_adapter_decerrs(int aid);
 
 int test_get_lnb_hiband_universal() {
     transponder tp;
@@ -181,29 +178,23 @@ int test_describe_adapter_large_plp_ds() {
     return 0;
 }
 
-static std::optional<StateValue> read_adapter_status(std::string_view name,
-                                                     int id) {
-    const auto column =
-        std::ranges::find(adapter_status.fields, name, &StateName::json);
-    if (column == adapter_status.fields.end())
-        return std::nullopt;
-    return adapter_status.read_field(
-        id, static_cast<std::size_t>(column - adapter_status.fields.begin()));
+static std::optional<AdapterStatus> read_adapter_status(int id) {
+    const auto adapters = collect_adapter_status();
+    const auto status = std::ranges::find(adapters, id, &AdapterStatus::id);
+    return status == adapters.end() ? std::nullopt : std::optional{*status};
 }
 
 int test_get_adapter_name() {
     adapter ad{};
     auto *saved = std::exchange(a[0], &ad);
     ad.adapter_name.assign(1200, 'x');
-    const auto name = read_adapter_status("name", 0);
+    const auto status = read_adapter_status(0);
     a[0] = nullptr;
-    const auto missing = read_adapter_status("name", 0);
+    const auto missing = read_adapter_status(0);
     a[0] = saved;
 
-    ASSERT(name && *name == StateValue{ad.adapter_name},
-           "name survives beyond the old buffer");
-    ASSERT(missing && *missing == StateValue{std::string{}},
-           "no adapter, empty name");
+    ASSERT(status && status->name == ad.adapter_name, "full adapter name");
+    ASSERT(!missing, "missing adapter has no status record");
     return 0;
 }
 
@@ -663,18 +654,11 @@ int test_get_adapter_ccerrs() {
     ad.pids[2].cc_err = 70; // past the old summed pair
     ad.pids[3].flags = PID_STATE_INACTIVE;
     ad.pids[3].cc_err = 80; // inactive pids are skipped
-    ASSERT_EQUAL(get_adapter_ccerrs(0), 81,
-                 "ccerrs sums cc_err of all ACTIVE pids");
-
-    // The web interface reads ad_ccerr from the adapter symbols.
-    const auto value = read_adapter_status("ccerr", 0);
-    ASSERT(value && std::holds_alternative<std::int64_t>(*value),
-           "ccerr is numeric");
-    ASSERT_EQUAL(std::get<std::int64_t>(*value), 81, "status counter");
-
-    a[0] = nullptr;
-    ASSERT_EQUAL(get_adapter_ccerrs(0), 0, "no adapter, no ccerrs");
+    const auto status = read_adapter_status(0);
     a[0] = saved_a;
+
+    ASSERT(status, "adapter status is missing");
+    ASSERT_EQUAL(status->ccerr, 81, "status sums this counter for active PIDs");
     return 0;
 }
 
@@ -694,18 +678,12 @@ int test_get_adapter_ccerrs2() {
     ad.pids[2].cc_err2 = 50; // past the old summed pair
     ad.pids[3].flags = PID_STATE_INACTIVE;
     ad.pids[3].cc_err2 = 60; // inactive pids are skipped
-    ASSERT_EQUAL(get_adapter_ccerrs2(0), 57,
-                 "ccerrs2 sums cc_err2 of all ACTIVE pids");
-
-    // The web interface reads ad_ccerr2 from the adapter symbols.
-    const auto value = read_adapter_status("ccerr2", 0);
-    ASSERT(value && std::holds_alternative<std::int64_t>(*value),
-           "ccerr2 is numeric");
-    ASSERT_EQUAL(std::get<std::int64_t>(*value), 57, "status counter");
-
-    a[0] = nullptr;
-    ASSERT_EQUAL(get_adapter_ccerrs2(0), 0, "no adapter, no ccerrs2");
+    const auto status = read_adapter_status(0);
     a[0] = saved_a;
+
+    ASSERT(status, "adapter status is missing");
+    ASSERT_EQUAL(status->ccerr2, 57,
+                 "status sums this counter for active PIDs");
     return 0;
 }
 
@@ -729,7 +707,7 @@ int test_demux_index() {
 }
 
 // DEC-ERRORS sums undecrypted packets over all ACTIVE pids, the
-// same way ad_ccerr/ad_ccerr2 do since #1580.
+// same way the continuity counters do.
 int test_get_adapter_decerrs() {
     adapter ad = {};
     adapter *saved_a = a[0];
@@ -747,18 +725,12 @@ int test_get_adapter_decerrs() {
     ad.pids[MAX_PIDS - 1].dec_err = 9; // the last slot counts too
     ad.pids[3].flags = PID_STATE_INACTIVE;
     ad.pids[3].dec_err = 80; // inactive pids are skipped
-    ASSERT_EQUAL(get_adapter_decerrs(0), 90,
-                 "decerrs sums dec_err of all ACTIVE pids");
-
-    // The web interface reads ad_decerr from the adapter symbols.
-    const auto value = read_adapter_status("decerr", 0);
-    ASSERT(value && std::holds_alternative<std::int64_t>(*value),
-           "decerr is numeric");
-    ASSERT_EQUAL(std::get<std::int64_t>(*value), 90, "status counter");
-
-    a[0] = nullptr;
-    ASSERT_EQUAL(get_adapter_decerrs(0), 0, "no adapter, no decerrs");
+    const auto status = read_adapter_status(0);
     a[0] = saved_a;
+
+    ASSERT(status, "adapter status is missing");
+    ASSERT_EQUAL(status->decerr, 90,
+                 "status sums this counter for active PIDs");
     return 0;
 }
 

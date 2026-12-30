@@ -19,7 +19,6 @@
  */
 
 #include <algorithm>
-#include <bit>
 #include <fcntl.h>
 #include <poll.h>
 #include <ranges>
@@ -35,7 +34,7 @@
 #include <sys/ioctl.h>
 
 #include "adapter.h"
-#include "api/symbols.h"
+#include "api/status.h"
 #include "dvb.h"
 #include "dvbapi.h"
 #include "pmt.h"
@@ -2337,13 +2336,9 @@ int signal_thread(sockets *s __attribute__((unused))) {
     return 0;
 }
 
-static std::string adapter_pids(int aid) {
-    const auto *ad = get_adapter_nw(aid);
-    if (!ad)
-        return {};
-
+static std::string adapter_pids(const adapter &ad) {
     std::string result;
-    for (const auto &entry : ad->pids) {
+    for (const auto &entry : ad.pids) {
         if (entry.flags != PID_STATE_ACTIVE && entry.flags != PID_STATE_NEW)
             continue;
 
@@ -2385,14 +2380,10 @@ char *get_adapter_pids(int aid, char *dest, int max_size) {
     return dest;
 }
 
-static std::string get_all_delsys(int aid) {
-    const auto *ad = get_adapter_nw(aid);
-    if (!ad)
-        return {};
-
+static std::string get_all_delsys(const adapter &ad) {
     std::string result;
     bool first = true;
-    for (const auto system : ad->sys) {
+    for (const auto system : ad.sys) {
         if (system <= 0)
             continue;
         if (!std::exchange(first, false))
@@ -2402,67 +2393,7 @@ static std::string get_all_delsys(int aid) {
     return result;
 }
 
-int get_adapter_ccerrs(int aid) {
-    adapter *ad = get_adapter_nw(aid);
-    if (!ad)
-        return 0;
-
-    int cc = 0;
-    for (const auto &p : ad->pids)
-        if (p.flags == PID_STATE_ACTIVE)
-            cc += p.cc_err;
-    return cc;
-}
-
-int get_adapter_ccerrs2(int aid) {
-    adapter *ad = get_adapter_nw(aid);
-    if (!ad)
-        return 0;
-
-    int cc = 0;
-    for (const auto &p : ad->pids)
-        if (p.flags == PID_STATE_ACTIVE)
-            cc += p.cc_err2;
-    return cc;
-}
-
-int get_adapter_decerrs(int aid) {
-    adapter *ad = get_adapter_nw(aid);
-    if (!ad)
-        return 0;
-
-    int dec = 0;
-    for (const auto &p : ad->pids)
-        if (p.flags == PID_STATE_ACTIVE)
-            dec += p.dec_err;
-    return dec;
-}
-
 namespace {
-struct AdapterStatus {
-    bool present{};
-    int enabled{}, type{}, pos{}, strength{}, snr{}, db{}, ber{}, pol{};
-    int stream{-1}, fe{}, master{}, sidcount{}, phyad{}, phyfd{};
-    int sys{SYS_UNDEFINED}, mtype{QAM_AUTO}, t2id{}, c2tft{}, plp{-1}, plsc{-1};
-    int sm{}, gi{GUARD_INTERVAL_AUTO}, ccerr{}, ccerr2{}, decerr{}, disabled{};
-    int frequency{}, symbol_rate{}, bandwidth{8000000};
-    std::string name, allsys, pids;
-#ifndef DISABLE_PMT
-    std::string channel, pmt;
-#endif
-#ifndef DISABLE_SATIPCLIENT
-    std::string satip;
-    int satip_transport_type{};
-#endif
-
-    static int kilo_units(int value) {
-        return static_cast<int>(static_cast<float>(value) * (1.f / 1000));
-    }
-    int frequency_mhz() const { return kilo_units(frequency); }
-    int symbol_rate_ksps() const { return kilo_units(symbol_rate); }
-    int bandwidth_khz() const { return kilo_units(bandwidth); }
-};
-
 int status_frontend(int frontend) {
     if (frontend == 0)
         return 0;
@@ -2472,46 +2403,38 @@ int status_frontend(int frontend) {
                : static_cast<int>(match - std::begin(fe_map)) + 1;
 }
 
-// These counters were exported as the first byte of the underlying int.
-int status_counter_byte(int value) {
-    return std::bit_cast<std::array<std::uint8_t, sizeof(int)>>(value).front();
-}
-
-AdapterStatus capture_adapter(int id) {
-    AdapterStatus status;
-    auto *ad = get_adapter_slot(id);
-    if (!ad) {
-        status.disabled = disabled[id];
-        return status;
-    }
-    status.present = true;
-    status.enabled = ad->enabled.load();
-    status.type = ad->type;
-    status.strength = ad->strength;
-    status.snr = ad->snr;
-    status.db = ad->db;
-    status.ber = static_cast<int>(ad->ber);
-    status.master = status_counter_byte(ad->master_sid);
-    status.sidcount = status_counter_byte(ad->sid_cnt);
-    status.phyad = ad->pa;
-    status.phyfd = ad->fn;
+AdapterStatus capture_adapter(int id, const adapter &ad) {
+    AdapterStatus status{};
+    status.id = id;
+    status.mtype = QAM_AUTO;
+    status.gi = GUARD_INTERVAL_AUTO;
+    status.enabled = ad.enabled.load();
+    status.type = ad.type;
+    status.strength = ad.strength;
+    status.snr = ad.snr;
+    status.db = ad.db;
+    status.ber = static_cast<int>(ad.ber);
+    status.master = ad.master_sid;
+    status.sidcount = ad.sid_cnt;
+    status.phyad = ad.pa;
+    status.phyfd = ad.fn;
     status.disabled = disabled[id];
     if (!status.disabled)
-        status.name = ad->adapter_name;
+        status.name = ad.adapter_name;
 #ifndef DISABLE_SATIPCLIENT
     if (const auto *server = satip[id]) {
-        status.satip = state_text(server->sip);
+        status.satip = status_text(server->sip);
         status.satip_transport_type = server->transport_type;
     }
 #endif
     if (!status.enabled)
         return status;
-    const auto &tp = ad->tp;
+    const auto &tp = ad.tp;
     status.pos = tp.diseqc.value_or(0);
-    status.frequency = tp.freq.value_or(0);
+    status.freq = tp.freq.value_or(0) / 1000;
     status.pol = tp.pol.value_or(0);
-    status.symbol_rate = tp.sr.value_or(0);
-    status.bandwidth = tp.bw.value_or(8000000);
+    status.sr = tp.sr.value_or(0) / 1000;
+    status.bw = tp.bw.value_or(8000000) / 1000;
     status.stream = tp.plp_isi.value_or(-1);
     status.fe = status_frontend(tp.fe.value_or(0));
     status.sys = tp.sys.value_or(SYS_UNDEFINED);
@@ -2522,11 +2445,15 @@ AdapterStatus capture_adapter(int id) {
     status.plsc = tp.pls_code.value_or(-1);
     status.sm = tp.sm.value_or(0);
     status.gi = tp.gi.value_or(GUARD_INTERVAL_AUTO);
-    status.allsys = get_all_delsys(id);
-    status.pids = adapter_pids(id);
-    status.ccerr = get_adapter_ccerrs(id);
-    status.ccerr2 = get_adapter_ccerrs2(id);
-    status.decerr = get_adapter_decerrs(id);
+    status.allsys = get_all_delsys(ad);
+    status.pids = adapter_pids(ad);
+    for (const auto &pid : ad.pids) {
+        if (pid.flags != PID_STATE_ACTIVE)
+            continue;
+        status.ccerr += pid.cc_err;
+        status.ccerr2 += pid.cc_err2;
+        status.decerr += pid.dec_err;
+    }
 #ifndef DISABLE_PMT
     status.channel = get_channel_for_adapter(id);
     status.pmt = get_pmt_for_adapter(id);
@@ -2534,72 +2461,17 @@ AdapterStatus capture_adapter(int id) {
     return status;
 }
 
-constexpr StateMember<AdapterStatus> adapter_columns[] = {
-    StateMember<AdapterStatus>::field<&AdapterStatus::enabled>("enabled"),
-    StateMember<AdapterStatus>::field<&AdapterStatus::type>("type"),
-    StateMember<AdapterStatus>::field<&AdapterStatus::pos>("pos"),
-    StateMember<AdapterStatus>::field<&AdapterStatus::frequency_mhz>("freq"),
-    StateMember<AdapterStatus>::field<&AdapterStatus::strength>("strength"),
-    StateMember<AdapterStatus>::field<&AdapterStatus::snr>("snr"),
-    StateMember<AdapterStatus>::field<&AdapterStatus::db>("db"),
-    StateMember<AdapterStatus>::field<&AdapterStatus::ber>("ber"),
-    StateMember<AdapterStatus>::field<&AdapterStatus::pol>("pol"),
-    StateMember<AdapterStatus>::field<&AdapterStatus::stream>("stream"),
-    StateMember<AdapterStatus>::field<&AdapterStatus::fe>("fe"),
-    StateMember<AdapterStatus>::field<&AdapterStatus::master>("master"),
-    StateMember<AdapterStatus>::field<&AdapterStatus::sidcount>("sidcount"),
-    StateMember<AdapterStatus>::field<&AdapterStatus::phyad>("phyad"),
-    StateMember<AdapterStatus>::field<&AdapterStatus::phyfd>("phyfd"),
-    StateMember<AdapterStatus>::field<&AdapterStatus::sys>("sys"),
-    StateMember<AdapterStatus>::field<&AdapterStatus::mtype>("mtype"),
-    StateMember<AdapterStatus>::field<&AdapterStatus::t2id>("t2id"),
-    StateMember<AdapterStatus>::field<&AdapterStatus::c2tft>("c2tft"),
-    StateMember<AdapterStatus>::field<&AdapterStatus::plp>("plp"),
-    StateMember<AdapterStatus>::field<&AdapterStatus::plsc>("plsc"),
-    StateMember<AdapterStatus>::field<&AdapterStatus::sm>("sm"),
-    StateMember<AdapterStatus>::field<&AdapterStatus::gi>("gi"),
-    StateMember<AdapterStatus>::field<&AdapterStatus::allsys>("allsys"),
-    StateMember<AdapterStatus>::field<&AdapterStatus::pids>("pids"),
-    StateMember<AdapterStatus>::field<&AdapterStatus::ccerr>("ccerr"),
-    StateMember<AdapterStatus>::field<&AdapterStatus::ccerr2>("ccerr2"),
-    StateMember<AdapterStatus>::field<&AdapterStatus::decerr>("decerr"),
-    StateMember<AdapterStatus>::field<&AdapterStatus::disabled>("disabled"),
-    StateMember<AdapterStatus>::field<&AdapterStatus::symbol_rate_ksps>("sr"),
-    StateMember<AdapterStatus>::field<&AdapterStatus::bandwidth_khz>("bw"),
-    StateMember<AdapterStatus>::field<&AdapterStatus::name>("name",
-                                                            "adapter_names"),
-#ifndef DISABLE_PMT
-    StateMember<AdapterStatus>::field<&AdapterStatus::channel>("channel"),
-    StateMember<AdapterStatus>::field<&AdapterStatus::pmt>("pmt"),
-#endif
-#ifndef DISABLE_SATIPCLIENT
-    StateMember<AdapterStatus>::field<&AdapterStatus::satip>("satip"),
-    StateMember<AdapterStatus>::field<&AdapterStatus::satip_transport_type>(
-        "satip_transport_type"),
-#endif
-};
-
-struct TunerStatus {
-    int s2, t2, c2, t, c, ac, at;
-};
-
-TunerStatus capture_tuners(int) {
-    return {tuner_s2, tuner_t2, tuner_c2, tuner_t, tuner_c, tuner_ac, tuner_at};
-}
-
-constexpr StateMember<TunerStatus> tuner_columns[] = {
-    StateMember<TunerStatus>::field<&TunerStatus::s2>("s2"),
-    StateMember<TunerStatus>::field<&TunerStatus::t2>("t2"),
-    StateMember<TunerStatus>::field<&TunerStatus::c2>("c2"),
-    StateMember<TunerStatus>::field<&TunerStatus::t>("t"),
-    StateMember<TunerStatus>::field<&TunerStatus::c>("c"),
-    StateMember<TunerStatus>::field<&TunerStatus::ac>("ac"),
-    StateMember<TunerStatus>::field<&TunerStatus::at>("at"),
-};
 } // namespace
 
-constinit const StateGroup adapter_status =
-    StateExport<capture_adapter, adapter_columns>::group("adapters", "ad_",
-                                                         MAX_ADAPTERS);
-constinit const StateGroup tuner_status =
-    StateExport<capture_tuners, tuner_columns>::group("tuners", "tuner_");
+std::vector<AdapterStatus> collect_adapter_status() {
+    std::vector<AdapterStatus> adapters;
+    for (int id : std::views::iota(0, MAX_ADAPTERS)) {
+        if (const auto *ad = get_adapter_slot(id))
+            adapters.push_back(capture_adapter(id, *ad));
+    }
+    return adapters;
+}
+
+TunerStatus collect_tuner_status() {
+    return {tuner_s2, tuner_t2, tuner_c2, tuner_t, tuner_c, tuner_ac, tuner_at};
+}

@@ -20,7 +20,6 @@
 #define UTILS_C
 
 #include "utils.h"
-#include "api/variables.h"
 #include "dvb.h"
 #include "minisatip.h"
 #include "pmt.h"
@@ -377,52 +376,6 @@ char *get_current_timestamp(void) {
              day[t->tm_wday], month[t->tm_mon], t->tm_mday, t->tm_hour,
              t->tm_min, t->tm_sec, t->tm_year + 1900);
     return date_str;
-}
-
-// replace $VAR$ with it's value and write the output to the socket
-void process_file(void *sock, char *s, int len, char *ctype) {
-    char outp[8300];
-    int i, lv, le, respond = 1;
-    uint32_t io = 0;
-    sockets *so = (sockets *)sock;
-    __attribute__((unused)) int rv;
-    LOG("processing_file %p len %d:", static_cast<void *>(s), len);
-    for (i = 0; i < len; i++) {
-        lv = 0;
-        if (s[i] == '$')
-            lv = is_var(s + i);
-        if (lv == 0) {
-            outp[io++] = s[i];
-        } else {
-            le = var_eval(s + i, lv, outp + io,
-                          static_cast<int>(sizeof(outp) - io - 10));
-            io += static_cast<uint32_t>(le);
-            i += lv;
-        }
-        if (io > sizeof(outp) - 100) {
-            if (respond) {
-                http_response(
-                    so, 200, ctype, (char *)"", 0,
-                    0); // sending back the response without Content-Length
-                respond = 0;
-            }
-            rv = sockets_write(so->id, outp, io);
-            outp[io] = 0;
-            //			LOG("%s", outp);
-            io = 0;
-        }
-    }
-    outp[io] = 0;
-    if (respond)
-        http_response(so, 200, ctype, outp, 0,
-                      0); // sending back the response with Content-Length
-                          // if output < 8192
-    else {
-        strcpy(outp + io, "\r\n\r\n");
-        rv = sockets_write(so->id, outp, io + 4);
-        outp[io] = 0;
-        DEBUGM("%s", outp);
-    }
 }
 
 char *readfile(std::string_view fn, char *ctype, int *len) {

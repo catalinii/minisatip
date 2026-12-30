@@ -31,7 +31,7 @@ alternative source
 #include "tables.h"
 #include <linux/dvb/ca.h>
 
-#include "api/symbols.h"
+#include "api/status.h"
 #include "api/variables.h"
 #include "utils.h"
 #include "utils/dvb/dvb_support.h"
@@ -4685,32 +4685,16 @@ std::string get_ca_caids_string(int i) {
     return result;
 }
 
-namespace {
-struct CaStatus {
-    bool present{};
-    int enabled{}, state{};
-    std::string caids, ci_name;
-};
-
-CaStatus capture_ca(int id) {
-    const auto *device = ca_devices[id];
-    if (!device)
-        return {};
-    return {.present = true,
-            .enabled = device->enabled,
-            .state = static_cast<char>(device->state),
-            .caids = get_ca_caids_string(id),
-            .ci_name = state_text(device->ci_name)};
+std::vector<CaStatus> collect_ca_status() {
+    std::vector<CaStatus> devices;
+    for (int id = 0; id < MAX_ADAPTERS; ++id) {
+        if (const auto *device = ca_devices[id]) {
+            devices.push_back({.id = id,
+                               .enabled = device->enabled,
+                               .state = device->state,
+                               .caids = get_ca_caids_string(id),
+                               .ci_name = status_text(device->ci_name)});
+        }
+    }
+    return devices;
 }
-
-constexpr StateMember<CaStatus> ca_columns[] = {
-    StateMember<CaStatus>::field<&CaStatus::enabled>("enabled"),
-    StateMember<CaStatus>::field<&CaStatus::state>("state"),
-    StateMember<CaStatus>::field<&CaStatus::caids>("caids"),
-    StateMember<CaStatus>::field<&CaStatus::ci_name>("ci_name"),
-};
-} // namespace
-
-constinit const StateGroup ca_status =
-    StateExport<capture_ca, ca_columns>::group("ca_devices", "ca_",
-                                               MAX_ADAPTERS);

@@ -20,7 +20,7 @@
 
 #include "dvbapi.h"
 #include "adapter.h"
-#include "api/symbols.h"
+#include "api/status.h"
 #include "dvb.h"
 #include "minisatip.h"
 #include "pmt.h"
@@ -1105,7 +1105,7 @@ std::string get_channel_for_key(int key) {
         std::lock_guard<SMutex> lock(pmt->mutex);
         if (!pmt->enabled)
             return {};
-        name = state_text(pmt->name);
+        name = status_text(pmt->name);
         sid = pmt->sid;
     }
     return std::format("{} (SID {})", name.empty() ? "unknown" : name, sid);
@@ -1143,56 +1143,37 @@ std::string get_key_ecmpids(int i) {
 }
 
 namespace {
-struct KeyStatus {
-    bool present{};
-    int enabled{}, hops{}, ecmtime{}, pmt{}, caid{}, info_pid{}, adapter{};
-    std::string ecmpids, cardsystem, reader, from, protocol, channel;
-};
-
-KeyStatus capture_key(int id) {
-    auto *key = get_key_nw(id);
-    if (!key)
-        return {};
-
-    KeyStatus status;
+KeyStatus capture_key(int id, SKey &key) {
+    KeyStatus status{};
+    status.id = id;
     {
-        std::lock_guard<SMutex> lock(key->mutex);
-        status.present = true;
-        status.enabled = key->enabled.load();
-        status.hops = key->hops;
-        status.ecmtime = key->ecmtime;
-        status.pmt = key->pmt_pid;
-        status.adapter = key->adapter;
+        std::lock_guard<SMutex> lock(key.mutex);
+        status.enabled = key.enabled.load();
+        status.hops = key.hops;
+        status.ecmtime = key.ecmtime;
+        status.pmt = key.pmt_pid;
+        status.adapter = key.adapter;
         if (status.enabled) {
-            status.caid = key->caid;
-            status.info_pid = key->info_pid;
+            status.caid = key.caid;
+            status.info_pid = key.info_pid;
         }
         status.ecmpids = get_key_ecmpids(id);
-        status.cardsystem = state_text(key->cardsystem);
-        status.reader = state_text(key->reader);
-        status.from = state_text(key->from);
-        status.protocol = state_text(key->protocol);
+        status.cardsystem = status_text(key.cardsystem);
+        status.reader = status_text(key.reader);
+        status.from = status_text(key.from);
+        status.protocol = status_text(key.protocol);
     }
     status.channel = get_channel_for_key(id);
     return status;
 }
 
-constexpr StateMember<KeyStatus> key_columns[] = {
-    StateMember<KeyStatus>::field<&KeyStatus::enabled>("enabled"),
-    StateMember<KeyStatus>::field<&KeyStatus::hops>("hops"),
-    StateMember<KeyStatus>::field<&KeyStatus::ecmtime>("ecmtime"),
-    StateMember<KeyStatus>::field<&KeyStatus::pmt>("pmt"),
-    StateMember<KeyStatus>::field<&KeyStatus::ecmpids>("ecmpids"),
-    StateMember<KeyStatus>::field<&KeyStatus::caid>("caid"),
-    StateMember<KeyStatus>::field<&KeyStatus::info_pid>("info_pid"),
-    StateMember<KeyStatus>::field<&KeyStatus::adapter>("adapter"),
-    StateMember<KeyStatus>::field<&KeyStatus::cardsystem>("cardsystem"),
-    StateMember<KeyStatus>::field<&KeyStatus::reader>("reader"),
-    StateMember<KeyStatus>::field<&KeyStatus::from>("from"),
-    StateMember<KeyStatus>::field<&KeyStatus::protocol>("protocol"),
-    StateMember<KeyStatus>::field<&KeyStatus::channel>("channel"),
-};
 } // namespace
 
-constinit const StateGroup dvbapi_status =
-    StateExport<capture_key, key_columns>::group("keys", "key_", MAX_KEYS);
+std::vector<KeyStatus> collect_key_status() {
+    std::vector<KeyStatus> result;
+    for (int id : std::views::iota(0, MAX_KEYS)) {
+        if (auto *key = get_key_nw(id))
+            result.push_back(capture_key(id, *key));
+    }
+    return result;
+}
