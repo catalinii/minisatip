@@ -695,8 +695,7 @@ close_streams_for_adapter(int ad, int except) {
     return 0;
 }
 
-BandwidthCounters bandwidth_counters, bandwidth_sample;
-std::mutex bandwidth_sample_mutex;
+BandwidthSampler bandwidth_counters;
 
 uint64_t last_sd;
 
@@ -857,11 +856,12 @@ int flush_stream(streams *sid, struct iovec *iov, int iiov, int64_t ctime) {
             }
         }
         if (rv > 0) {
-            bandwidth_counters.sent_bytes.fetch_add(rv,
-                                                    std::memory_order_relaxed);
-            bandwidth_counters.writes.fetch_add(1, std::memory_order_relaxed);
+            bandwidth_counters.live.sent_bytes.fetch_add(
+                rv, std::memory_order_relaxed);
+            bandwidth_counters.live.writes.fetch_add(1,
+                                                     std::memory_order_relaxed);
         } else if (srt_failed) {
-            bandwidth_counters.failed_writes.fetch_add(
+            bandwidth_counters.live.failed_writes.fetch_add(
                 1, std::memory_order_relaxed);
         }
     } else
@@ -1215,7 +1215,8 @@ int process_dmx(sockets *s) {
     ad->rlen = rlen;
     stime = getTickUs();
     if (ad->type != ADAPTER_CI)
-        bandwidth_counters.dmx_bytes.fetch_add(rlen, std::memory_order_relaxed);
+        bandwidth_counters.live.dmx_bytes.fetch_add(rlen,
+                                                    std::memory_order_relaxed);
 
     LOGM("process_dmx start called for adapter %d -> %d out of %d bytes "
          "read, "
@@ -1236,9 +1237,9 @@ int process_dmx(sockets *s) {
         if (sid->adapter == ad->id)
             process_packets_for_stream(sid, ad);
 
-    bandwidth_counters.read_time_us.fetch_add(getTickUs() - stime,
-                                              std::memory_order_relaxed);
-    bandwidth_counters.reads.fetch_add(1, std::memory_order_relaxed);
+    bandwidth_counters.live.read_time_us.fetch_add(getTickUs() - stime,
+                                                   std::memory_order_relaxed);
+    bandwidth_counters.live.reads.fetch_add(1, std::memory_order_relaxed);
     s->rlen = 0;
     //      if(!found)LOG("pid not found = %d -> 1:%d 2:%d
     //      1&1f=%d",pid,s->buf[1],s->buf[2],s->buf[1]&0x1f); LOG("done send
@@ -1333,52 +1334,57 @@ int read_dmx(sockets *s) {
 #undef DEFAULT_LOG
 #define DEFAULT_LOG LOG_STREAM
 
-int calculate_bw(sockets *s) {
-    static std::int64_t last_update = 0;
-    const auto now = getTick();
-    s->rtime = now;
+void BandwidthSampler::sample(std::int64_t now) {
     if (last_update > now)
         last_update = now;
-    if (now - last_update > 1000) {
-        last_update = now;
-        constexpr auto order = std::memory_order_relaxed;
-        const auto sent = bandwidth_counters.sent_bytes.exchange(0, order);
-        const auto dmx = bandwidth_counters.dmx_bytes.exchange(0, order);
-        const auto total = (bandwidth_counters.total_bytes += sent);
-        const auto read_time =
-            bandwidth_counters.read_time_us.exchange(0, order);
-        const auto reads =
-            std::max(bandwidth_counters.reads.exchange(0, order), 1U);
-        const auto writes = bandwidth_counters.writes.exchange(0, order);
-        const auto failed_writes =
-            bandwidth_counters.failed_writes.exchange(0, order);
-        const auto buffered =
-            bandwidth_counters.buffered_bytes.exchange(0, order);
-        const auto dropped =
-            bandwidth_counters.dropped_bytes.exchange(0, order);
-        if (sent > 2000 || dmx > 2000) {
-            {
-                std::lock_guard lock(bandwidth_sample_mutex);
-                bandwidth_sample.sent_bytes.store(sent, order);
-                bandwidth_sample.dmx_bytes.store(dmx, order);
-                bandwidth_sample.total_bytes.store(total, order);
-                bandwidth_sample.buffered_bytes.store(buffered, order);
-                bandwidth_sample.dropped_bytes.store(dropped, order);
-                bandwidth_sample.read_time_us.store(read_time, order);
-                bandwidth_sample.reads.store(reads, order);
-                bandwidth_sample.writes.store(writes, order);
-                bandwidth_sample.failed_writes.store(failed_writes, order);
-            }
-            LOG("BW %jd KB/s, DMX %jd KB/s, Buffered %.1f MB, Dropped: "
-                "%.1f MB, ns/read %jd, r: %u, w: %u fw: %u, tt: %jd ms, memory "
-                "%jd MB",
-                sent / 1024, dmx / 1024,
-                static_cast<double>(buffered) / 1048576,
-                static_cast<double>(dropped) / 1048576, read_time / reads,
-                reads, writes, failed_writes, read_time / 1000,
-                get_allocated_memory() / 1048576);
-        }
+    if (now - last_update <= 1000)
+        return;
+
+    last_update = now;
+    constexpr auto order = std::memory_order_relaxed;
+    const auto sent = live.sent_bytes.exchange(0, order);
+    const auto dmx = live.dmx_bytes.exchange(0, order);
+    const auto total = (live.total_bytes += sent);
+    const auto read_time = live.read_time_us.exchange(0, order);
+    const auto reads = std::max(live.reads.exchange(0, order), 1U);
+    const auto writes = live.writes.exchange(0, order);
+    const auto failed_writes = live.failed_writes.exchange(0, order);
+    const auto buffered = live.buffered_bytes.exchange(0, order);
+    const auto dropped = live.dropped_bytes.exchange(0, order);
+    if (sent <= 2000 && dmx <= 2000)
+        return;
+
+    // Keep the total bandwidth scale used by the status API.
+    constexpr std::int64_t total_divisor = 1024576;
+    const auto sent_kib = sent / 1024;
+    const auto dmx_kib = dmx / 1024;
+    const auto read_average = read_time / reads;
+    const auto read_time_ms = read_time / 1000;
+    {
+        std::lock_guard lock(sample_mutex);
+        published.bw.store(sent_kib, order);
+        published.dmx.store(dmx_kib, order);
+        published.tbw.store(total / total_divisor, order);
+        published.ns_read.store(read_average, order);
+        published.tt.store(read_time_ms, order);
+        published.buffered.store(buffered, order);
+        published.dropped.store(dropped, order);
+        published.reads.store(reads, order);
+        published.writes.store(writes, order);
+        published.fwrites.store(failed_writes, order);
     }
+    LOG("BW %jd KB/s, DMX %jd KB/s, Buffered %.1f MB, Dropped: "
+        "%.1f MB, ns/read %jd, r: %u, w: %u fw: %u, tt: %jd ms, memory "
+        "%jd MB",
+        sent_kib, dmx_kib, static_cast<double>(buffered) / 1048576,
+        static_cast<double>(dropped) / 1048576, read_average, reads, writes,
+        failed_writes, read_time_ms, get_allocated_memory() / 1048576);
+}
+
+int calculate_bw(sockets *s) {
+    const auto now = getTick();
+    s->rtime = now;
+    bandwidth_counters.sample(now);
     join_exited_threads();
     return 0;
 }

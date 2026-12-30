@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cstdint>
 #include <mutex>
+#include <nlohmann/json_fwd.hpp>
 #include <string>
 #include <sys/socket.h>
 
@@ -118,15 +119,33 @@ static inline streams *get_sid_nw(int i) {
     return (sid && sid->enabled) ? sid : NULL;
 }
 
-struct BandwidthCounters {
-    std::atomic<std::int64_t> sent_bytes{}, dmx_bytes{}, total_bytes{};
-    std::atomic<std::int64_t> buffered_bytes{}, dropped_bytes{}, read_time_us{};
-    std::atomic<std::uint32_t> reads{}, writes{}, failed_writes{};
+struct BandwidthRates {
+    std::atomic<std::int64_t> bw{}, dmx{};
 };
 
-extern BandwidthCounters bandwidth_counters, bandwidth_sample;
-extern std::mutex bandwidth_sample_mutex;
-// Preserve the total bandwidth scale used by the status API.
-inline constexpr std::int64_t bandwidth_total_divisor = 1024576;
+struct Counter : BandwidthRates {
+    std::atomic<std::int64_t> tbw{}, ns_read{}, tt{}, buffered{}, dropped{};
+    std::atomic<std::uint32_t> reads{}, writes{}, fwrites{};
+};
+
+struct BandwidthSampler {
+    struct Values {
+        std::atomic<std::int64_t> sent_bytes{}, dmx_bytes{}, total_bytes{};
+        std::atomic<std::int64_t> buffered_bytes{}, dropped_bytes{},
+            read_time_us{};
+        std::atomic<std::uint32_t> reads{}, writes{}, failed_writes{};
+    };
+
+    Values live{};
+    void sample(std::int64_t now);
+    nlohmann::json json_sample() const;
+
+  private:
+    std::int64_t last_update{};
+    mutable std::mutex sample_mutex;
+    Counter published{};
+};
+
+extern BandwidthSampler bandwidth_counters;
 
 #endif

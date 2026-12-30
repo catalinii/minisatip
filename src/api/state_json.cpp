@@ -9,6 +9,8 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <concepts>
 #include <cstdint>
 #include <format>
 #include <iterator>
@@ -19,6 +21,22 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+
+NLOHMANN_JSON_NAMESPACE_BEGIN
+template <std::integral T> struct adl_serializer<std::atomic<T>> {
+    template <typename BasicJson>
+    static void to_json(BasicJson &out, const std::atomic<T> &value) {
+        out = value.load(std::memory_order_relaxed);
+    }
+};
+NLOHMANN_JSON_NAMESPACE_END
+
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_ONLY_SERIALIZE(BandwidthRates, bw, dmx)
+NLOHMANN_DEFINE_DERIVED_TYPE_NON_INTRUSIVE_ONLY_SERIALIZE(Counter,
+                                                          BandwidthRates, tbw,
+                                                          reads, writes,
+                                                          fwrites, ns_read, tt,
+                                                          buffered, dropped)
 
 namespace {
 using nlohmann::json;
@@ -308,24 +326,11 @@ std::string get_json_state() {
     return state.dump(-1, ' ', false, json::error_handler_t::replace);
 }
 
+nlohmann::json BandwidthSampler::json_sample() const {
+    std::lock_guard lock(sample_mutex);
+    return published;
+}
+
 std::string get_json_bandwidth() {
-    constexpr auto order = std::memory_order_relaxed;
-    json state;
-    {
-        std::lock_guard lock(bandwidth_sample_mutex);
-        const auto reads = bandwidth_sample.reads.load(order);
-        const auto read_time = bandwidth_sample.read_time_us.load(order);
-        state = {{"bw", bandwidth_sample.sent_bytes.load(order) / 1024},
-                 {"dmx", bandwidth_sample.dmx_bytes.load(order) / 1024},
-                 {"tbw", bandwidth_sample.total_bytes.load(order) /
-                             bandwidth_total_divisor},
-                 {"reads", reads},
-                 {"writes", bandwidth_sample.writes.load(order)},
-                 {"fwrites", bandwidth_sample.failed_writes.load(order)},
-                 {"ns_read", read_time / std::max(reads, 1U)},
-                 {"tt", read_time / 1000},
-                 {"buffered", bandwidth_sample.buffered_bytes.load(order)},
-                 {"dropped", bandwidth_sample.dropped_bytes.load(order)}};
-    }
-    return state.dump();
+    return bandwidth_counters.json_sample().dump();
 }
