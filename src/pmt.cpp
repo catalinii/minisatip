@@ -2925,7 +2925,7 @@ int pmt_add_ca_descriptor(SPMT *pmt, uint8_t *buf, int buf_len,
     return len;
 }
 
-static std::string get_channel_for_adapter(int aid) {
+std::string get_channel_for_adapter(int aid) {
     const auto *ad = get_adapter_nw(aid);
     if (!ad)
         return {};
@@ -2942,7 +2942,7 @@ static std::string get_channel_for_adapter(int aid) {
     return result;
 }
 
-static std::string get_pmt_for_adapter(int aid) {
+std::string get_pmt_for_adapter(int aid) {
     const auto *ad = get_adapter_nw(aid);
     if (!ad)
         return {};
@@ -2966,12 +2966,3 @@ int pmt_init() {
 #endif
     return 0;
 }
-
-namespace {
-const StateField pmt_fields[] = {
-    {"ad_channel", MAX_ADAPTERS, get_channel_for_adapter},
-    {"ad_pmt", MAX_STREAMS, get_pmt_for_adapter},
-};
-} // namespace
-
-constinit const std::span<const StateField> pmt_sym{pmt_fields};

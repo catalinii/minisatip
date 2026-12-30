@@ -4,6 +4,7 @@
 #include <nlohmann/json.hpp>
 #include <ranges>
 #include <utility>
+#include <vector>
 
 namespace {
 nlohmann::ordered_json json_value(StateValue value) {
@@ -17,19 +18,30 @@ nlohmann::ordered_json json_value(StateValue value) {
 
 std::string get_json_state() {
     auto state = nlohmann::ordered_json::object();
-    for (const auto fields : state_fields()) {
-        for (const auto &field : fields) {
-            if (field.slots == 0) {
-                state[field.name] = json_value(field.read(0));
-                continue;
-            }
+    for (const auto &group : state_groups()) {
+        std::vector<StateValue> values(group.fields.size());
+        const auto make_object = [&] {
+            auto row = nlohmann::ordered_json::object();
+            for (std::size_t i : std::views::iota(std::size_t{}, values.size()))
+                row[group.fields[i].json] = json_value(std::move(values[i]));
+            return row;
+        };
 
-            nlohmann::ordered_json::array_t values;
-            values.reserve(static_cast<std::size_t>(field.slots));
-            for (int index : std::views::iota(0, field.slots))
-                values.push_back(json_value(field.read(index)));
-            state[field.name] = std::move(values);
+        if (group.slots == 0) {
+            group.read_row(0, values);
+            state[group.name] = make_object();
+            continue;
         }
+
+        auto rows = nlohmann::ordered_json::array();
+        for (int slot : std::views::iota(0, group.slots)) {
+            if (!group.read_row(slot, values))
+                continue;
+            auto row = make_object();
+            row["id"] = slot;
+            rows.push_back(std::move(row));
+        }
+        state[group.name] = std::move(rows);
     }
     return state.dump(-1, ' ', false,
                       nlohmann::ordered_json::error_handler_t::replace);

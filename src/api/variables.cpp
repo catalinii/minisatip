@@ -24,6 +24,7 @@
 #include "utils.h"
 #include "utils/logging/logging.h"
 #include <concepts>
+#include <ranges>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -33,14 +34,19 @@ int var_eval(const char *orig, int len, char *dest, int max_len) {
         return 0;
 
     const std::string_view variable(orig + 1, static_cast<size_t>(len - 1));
-    for (const auto fields : state_fields()) {
-        for (const auto &field : fields) {
-            if (!variable.starts_with(field.name))
+    for (const auto &group : state_groups()) {
+        if (!variable.starts_with(group.prefix))
+            continue;
+        const auto suffix = variable.substr(group.prefix.size());
+        for (std::size_t column :
+             std::views::iota(std::size_t{}, group.fields.size())) {
+            const auto name = group.fields[column].variable;
+            if (!suffix.starts_with(name))
                 continue;
 
             const int index =
-                field.slots ? parse_int(variable.substr(field.name.size())) : 0;
-            if (field.slots && (index < 0 || index >= field.slots))
+                group.slots ? parse_int(suffix.substr(name.size())) : 0;
+            if (group.slots && (index < 0 || index >= group.slots))
                 continue;
 
             auto text = std::visit(
@@ -50,7 +56,7 @@ int var_eval(const char *orig, int len, char *dest, int max_len) {
                     else
                         return std::to_string(value);
                 },
-                field.read(index));
+                group.read_field(index, column));
             const auto count =
                 std::min(text.size(), static_cast<size_t>(max_len - 1));
             std::ranges::copy(std::string_view{text}.substr(0, count), dest);

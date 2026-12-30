@@ -451,9 +451,12 @@ int test_key_ecmpids_lists_live_pids() {
 
 // One int state field by name, or -1 when Cryptinfo can't read it.
 static int key_state(std::string_view name, int id) {
-    const auto field = std::ranges::find(dvbapi_sym, name, &StateField::name);
-    if (field != dvbapi_sym.end()) {
-        const auto value = field->read(id);
+    const auto column =
+        std::ranges::find(dvbapi_status.fields, name, &StateName::json);
+    if (column != dvbapi_status.fields.end()) {
+        const auto value = dvbapi_status.read_field(
+            id,
+            static_cast<std::size_t>(column - dvbapi_status.fields.begin()));
         if (const auto *number = std::get_if<std::int64_t>(&value))
             return static_cast<int>(*number);
     }
@@ -467,8 +470,8 @@ int test_cryptinfo_state_from_ecm_info() {
     int id = keys_add(0, pmt_id);
     ASSERT(id >= 0, "no key for the PMT");
 
-    ASSERT_EQUAL(key_state("key_caid", id), 0, "no ECM_INFO, no CAID yet");
-    ASSERT_EQUAL(key_state("key_caid", -1), 0, "no key, no CAID");
+    ASSERT_EQUAL(key_state("caid", id), 0, "no ECM_INFO, no CAID yet");
+    ASSERT_EQUAL(key_state("caid", -1), 0, "no key, no CAID");
 
     // ECM_INFO: op, key, sid, caid, pid, provid, ecmtime, 4 strings, hops.
     std::array<unsigned char, 128> b{};
@@ -504,17 +507,17 @@ int test_cryptinfo_state_from_ecm_info() {
     s.sock = 0;
     dvbapi_reply(&s);
 
-    ASSERT_EQUAL(key_state("key_caid", id), 0x0500, "CAID comes from OSCam");
-    ASSERT_EQUAL(key_state("key_info_pid", id), 1111,
+    ASSERT_EQUAL(key_state("caid", id), 0x0500, "CAID comes from OSCam");
+    ASSERT_EQUAL(key_state("info_pid", id), 1111,
                  "the ECM pid rides with the CAID");
-    ASSERT_EQUAL(key_state("key_ecmtime", id), 120, "ECMTIME still parses");
+    ASSERT_EQUAL(key_state("ecmtime", id), 120, "ECMTIME still parses");
 
     // The slot goes back and comes out again for another channel.
     keys_del(id);
     int again = keys_add(0, pmt_id);
     ASSERT(again >= 0, "no key on reuse");
     SKey *fresh = keys[static_cast<size_t>(again)];
-    ASSERT_EQUAL(key_state("key_caid", again), 0, "stale CAID must not show");
+    ASSERT_EQUAL(key_state("caid", again), 0, "stale CAID must not show");
     ASSERT(fresh->cardsystem[0] == 0 && fresh->reader[0] == 0,
            "stale reader info must not show");
 

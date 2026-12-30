@@ -4686,24 +4686,31 @@ std::string get_ca_caids_string(int i) {
 }
 
 namespace {
-const StateField ca_fields[] = {
-    {"ca_enabled", MAX_ADAPTERS,
-     [](int i) {
-         const auto *device = ca_devices[i];
-         return device ? static_cast<int>(device->enabled) : 0;
-     }},
-    {"ca_state", MAX_ADAPTERS,
-     [](int i) {
-         const auto *device = ca_devices[i];
-         return device ? static_cast<int>(static_cast<char>(device->state)) : 0;
-     }},
-    {"ca_caids", MAX_ADAPTERS, get_ca_caids_string},
-    {"ca_ci_name", MAX_ADAPTERS,
-     [](int i) {
-         const auto *device = ca_devices[i];
-         return device ? state_text(device->ci_name) : std::string{};
-     }},
+struct CaStatus {
+    bool present{};
+    int enabled{}, state{};
+    std::string caids, ci_name;
+};
+
+CaStatus capture_ca(int id) {
+    const auto *device = ca_devices[id];
+    if (!device)
+        return {};
+    return {.present = true,
+            .enabled = device->enabled,
+            .state = static_cast<char>(device->state),
+            .caids = get_ca_caids_string(id),
+            .ci_name = state_text(device->ci_name)};
+}
+
+constexpr StateMember<CaStatus> ca_columns[] = {
+    StateMember<CaStatus>::field<&CaStatus::enabled>("enabled"),
+    StateMember<CaStatus>::field<&CaStatus::state>("state"),
+    StateMember<CaStatus>::field<&CaStatus::caids>("caids"),
+    StateMember<CaStatus>::field<&CaStatus::ci_name>("ci_name"),
 };
 } // namespace
 
-constinit const std::span<const StateField> ca_sym{ca_fields};
+constinit const StateGroup ca_status =
+    StateExport<capture_ca, ca_columns>::group("ca_devices", "ca_",
+                                               MAX_ADAPTERS);

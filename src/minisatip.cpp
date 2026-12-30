@@ -2209,38 +2209,63 @@ int has_pmt = 0;
 #endif
 
 namespace {
-StateField state_option_text(std::string_view name, char *const &value) {
-    return state_scalar(name,
-                        [&value] { return std::string(value ? value : ""); });
+struct ServerStatus {
+    int has_pmt{}, bootid{}, deviceid{}, http_port{}, run_user{}, run_pid{};
+    std::string name_app, http_host, uuid, rtsp_host, datetime_compile;
+    std::string datetime_start, datetime_current, time_running, version,
+        command_line;
+};
+
+std::string copy_option(const char *value) { return value ? value : ""; }
+
+ServerStatus capture_server(int) {
+    // Preserve how many command-line bytes the status API exposes.
+    constexpr std::size_t max_command_line_bytes = 1022;
+    const std::string_view command_line =
+        opts.command_line ? opts.command_line : "";
+    return {.has_pmt = has_pmt,
+            .bootid = opts.bootid,
+            .deviceid = opts.device_id,
+            .http_port = opts.http_port,
+            .run_user = opts.run_user,
+            .run_pid = opts.run_pid,
+            .name_app = copy_option(opts.name_app),
+            .http_host = copy_option(opts.http_host),
+            .uuid = state_text(opts.uuid),
+            .rtsp_host = copy_option(opts.rtsp_host),
+            .datetime_compile = copy_option(opts.datetime_compile),
+            .datetime_start = copy_option(opts.datetime_start),
+            .datetime_current = copy_option(opts.datetime_current),
+            .time_running = copy_option(opts.time_running),
+            .version = state_text(app_version),
+            .command_line =
+                std::string(command_line.substr(0, max_command_line_bytes))};
 }
 
-const StateField minisatip_fields[] = {
-    state_scalar("has_pmt", [] { return has_pmt; }),
-    state_option_text("name_app", opts.name_app),
-    state_option_text("http_host", opts.http_host),
-    state_scalar("uuid", [] { return state_text(opts.uuid); }),
-    state_scalar("bootid", [] { return opts.bootid; }),
-    state_scalar("deviceid", [] { return opts.device_id; }),
-    state_scalar("http_port", [] { return opts.http_port; }),
-    state_option_text("rtsp_host", opts.rtsp_host),
-    state_option_text("datetime_compile", opts.datetime_compile),
-    state_option_text("datetime_start", opts.datetime_start),
-    state_option_text("datetime_current", opts.datetime_current),
-    state_option_text("time_running", opts.time_running),
-    state_scalar("run_user", [] { return opts.run_user; }),
-    state_scalar("run_pid", [] { return opts.run_pid; }),
-    state_scalar("version", [] { return state_text(app_version); }),
-    state_scalar("command_line",
-                 [] {
-                     // Preserve how many command-line bytes the status API
-                     // exposes.
-                     constexpr size_t max_command_line_bytes = 1022;
-                     const std::string_view command_line =
-                         opts.command_line ? opts.command_line : "";
-                     return std::string(
-                         command_line.substr(0, max_command_line_bytes));
-                 }),
+constexpr StateMember<ServerStatus> server_columns[] = {
+    StateMember<ServerStatus>::field<&ServerStatus::has_pmt>("has_pmt"),
+    StateMember<ServerStatus>::field<&ServerStatus::name_app>("name_app"),
+    StateMember<ServerStatus>::field<&ServerStatus::http_host>("http_host"),
+    StateMember<ServerStatus>::field<&ServerStatus::uuid>("uuid"),
+    StateMember<ServerStatus>::field<&ServerStatus::bootid>("bootid"),
+    StateMember<ServerStatus>::field<&ServerStatus::deviceid>("deviceid"),
+    StateMember<ServerStatus>::field<&ServerStatus::http_port>("http_port"),
+    StateMember<ServerStatus>::field<&ServerStatus::rtsp_host>("rtsp_host"),
+    StateMember<ServerStatus>::field<&ServerStatus::datetime_compile>(
+        "datetime_compile"),
+    StateMember<ServerStatus>::field<&ServerStatus::datetime_start>(
+        "datetime_start"),
+    StateMember<ServerStatus>::field<&ServerStatus::datetime_current>(
+        "datetime_current"),
+    StateMember<ServerStatus>::field<&ServerStatus::time_running>(
+        "time_running"),
+    StateMember<ServerStatus>::field<&ServerStatus::run_user>("run_user"),
+    StateMember<ServerStatus>::field<&ServerStatus::run_pid>("run_pid"),
+    StateMember<ServerStatus>::field<&ServerStatus::version>("version"),
+    StateMember<ServerStatus>::field<&ServerStatus::command_line>(
+        "command_line"),
 };
 } // namespace
 
-constinit const std::span<const StateField> minisatip_sym{minisatip_fields};
+constinit const StateGroup server_status =
+    StateExport<capture_server, server_columns>::group("server", "");

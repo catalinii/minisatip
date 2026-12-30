@@ -104,6 +104,8 @@ that the change introduced the problem.
 
 ### Input and protocol state
 
+- Join sparse status records and previous samples by slot ID. Test slots
+  appearing and disappearing between polls.
 - Validate wire lengths before pointer arithmetic. Count the full header
   against capacity and distinguish missing bytes from a frame that cannot fit.
 - Bound nested descriptor loops by their enclosing section, excluding

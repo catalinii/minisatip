@@ -264,6 +264,8 @@ int pmt_init_device(
 // if the call succeds, the PMTs will be sent to that CA for that adapter
 int pmt_close_device(adapter *ad);
 int pmt_init();
+std::string get_channel_for_adapter(int aid);
+std::string get_pmt_for_adapter(int aid);
 void start_pmt(SPMT *pmt);
 int pmt_init_device(adapter *ad);
 int tables_tune(adapter *ad);

@@ -188,10 +188,22 @@ int test_read_http_state_json() {
 
     adapter ad{};
     ad.enabled = 1;
+    ad.type = ADAPTER_DVB;
     ad.tp.freq = 11700000;
     ad.adapter_name = "tuner \"A\"\n";
     const int slot = MAX_ADAPTERS - 1;
     auto *saved_adapter = std::exchange(a.back(), &ad);
+
+    constexpr std::size_t stream_id = 11;
+    const auto saved_stream_count = streams_pool.size();
+    streams client{};
+    client.enabled = true;
+    client.adapter = slot;
+    client.rsock_id = -1;
+    client.type = STREAM_RTSP_TCP;
+    std::ranges::copy("test client", client.useragent);
+    streams_pool.extend_to(stream_id + 1);
+    auto *saved_stream = streams_pool.slot(stream_id).exchange(&client);
     const auto saved_options = opts;
     std::array<char, 64> current{}, running{};
     std::string name(300 * 1024, 'x');
@@ -206,6 +218,8 @@ int test_read_http_state_json() {
     read_http(socket);
     _writev = saved_writev;
     opts = saved_options;
+    streams_pool.slot(stream_id) = saved_stream;
+    streams_pool.shrink_to(saved_stream_count);
     a.back() = saved_adapter;
     sockets_del(id);
     close(pair[1]);
@@ -225,19 +239,30 @@ int test_read_http_state_json() {
 
     const auto state = nlohmann::json::parse(body, nullptr, false);
     ASSERT(state.is_object(), "body must be a complete JSON object");
-    ASSERT(state.at("version") == app_version, "version value changed");
+    const auto &server = state.at("server");
+    ASSERT(server.at("version") == app_version, "version value changed");
     name.replace(name.size() - 1, 1, "\uFFFD");
-    ASSERT(state.at("name_app") == name,
+    ASSERT(server.at("name_app") == name,
            "large text or invalid UTF-8 was lost");
-    ASSERT(state.at("ad_enabled").size() == MAX_ADAPTERS, "adapter slot count");
-    const auto index = static_cast<std::size_t>(slot);
-    ASSERT(state.at("ad_enabled").at(index).is_number_integer(),
-           "numeric flag");
-    ASSERT(state.at("ad_enabled").at(index) == 1, "last adapter slot");
-    ASSERT(state.at("ad_freq").at(index) == 11700, "frequency scale changed");
-    ASSERT(state.at("ad_adapter_names").at(index) == ad.adapter_name,
-           "adapter name escaping");
-    ASSERT(state.at("st_enabled").size() == MAX_STREAMS, "stream slot count");
+
+    const auto &adapters = state.at("adapters");
+    ASSERT(adapters.is_array() && adapters.size() == 1,
+           "omit unallocated adapters");
+    const auto &tuner = adapters.front();
+    ASSERT(tuner.at("id") == slot, "preserve a sparse adapter ID");
+    ASSERT(tuner.at("enabled").is_number_integer(), "numeric flag");
+    ASSERT(tuner.at("enabled") == 1, "enabled value");
+    ASSERT(tuner.at("freq") == 11700, "frequency scale changed");
+    ASSERT(tuner.at("name") == ad.adapter_name, "adapter name escaping");
+
+    const auto &clients = state.at("streams");
+    ASSERT(clients.is_array() && clients.size() == 1,
+           "omit unallocated streams");
+    const auto &stream = clients.front();
+    ASSERT(stream.at("id") == stream_id, "preserve a sparse stream ID");
+    ASSERT(stream.at("adapter") == slot, "stream association");
+    ASSERT(stream.at("proto") == "RTP/TCP", "stream protocol");
+    ASSERT(stream.at("useragent") == "test client", "stream user agent");
     return 0;
 }
 

@@ -1118,26 +1118,6 @@ static SKey *get_key_nw(int i) {
     return keys[static_cast<size_t>(i)];
 }
 
-static int get_key_enabled(int i) {
-    SKey *k = get_key_nw(i);
-    return k ? k->enabled.load() : 0;
-}
-
-static int get_key_hops(int i) {
-    SKey *k = get_key_nw(i);
-    return k ? k->hops : 0;
-}
-
-static int get_key_ecmtime(int i) {
-    SKey *k = get_key_nw(i);
-    return k ? k->ecmtime : 0;
-}
-
-static int get_key_pmt(int i) {
-    SKey *k = get_key_nw(i);
-    return k ? k->pmt_pid : 0;
-}
-
 // Live ECM/EMM pids of a key, deduplicated. filter_id is the slot
 // liveness authority; pid[] may hold a stale value after free.
 std::string get_key_ecmpids(int i) {
@@ -1162,51 +1142,57 @@ std::string get_key_ecmpids(int i) {
     return result;
 }
 
-// OSCam's ECM_INFO CAID/ECM pid; zero until the first message.
-static int get_key_caid(int i) {
-    SKey *k = get_key(i);
-    if (!k)
-        return 0;
-    std::lock_guard<SMutex> klock(k->mutex);
-    return k->enabled ? k->caid : 0;
-}
-
-static int get_key_info_pid(int i) {
-    SKey *k = get_key(i);
-    if (!k)
-        return 0;
-    std::lock_guard<SMutex> klock(k->mutex);
-    return k->enabled ? k->info_pid : 0;
-}
-
-static int get_key_adapter(int i) {
-    SKey *k = get_key_nw(i);
-    return k ? k->adapter : 0;
-}
-
-static auto key_text(auto member) {
-    return [member](int i) {
-        const auto *key = get_key_nw(i);
-        return key ? state_text(key->*member) : std::string{};
-    };
-}
-
 namespace {
-const StateField dvbapi_fields[] = {
-    {"key_enabled", MAX_KEYS, get_key_enabled},
-    {"key_hops", MAX_KEYS, get_key_hops},
-    {"key_ecmtime", MAX_KEYS, get_key_ecmtime},
-    {"key_pmt", MAX_KEYS, get_key_pmt},
-    {"key_ecmpids", MAX_KEYS, get_key_ecmpids},
-    {"key_caid", MAX_KEYS, get_key_caid},
-    {"key_info_pid", MAX_KEYS, get_key_info_pid},
-    {"key_adapter", MAX_KEYS, get_key_adapter},
-    {"key_cardsystem", MAX_KEYS, key_text(&SKey::cardsystem)},
-    {"key_reader", MAX_KEYS, key_text(&SKey::reader)},
-    {"key_from", MAX_KEYS, key_text(&SKey::from)},
-    {"key_protocol", MAX_KEYS, key_text(&SKey::protocol)},
-    {"key_channel", MAX_KEYS, get_channel_for_key},
+struct KeyStatus {
+    bool present{};
+    int enabled{}, hops{}, ecmtime{}, pmt{}, caid{}, info_pid{}, adapter{};
+    std::string ecmpids, cardsystem, reader, from, protocol, channel;
+};
+
+KeyStatus capture_key(int id) {
+    auto *key = get_key_nw(id);
+    if (!key)
+        return {};
+
+    KeyStatus status;
+    {
+        std::lock_guard<SMutex> lock(key->mutex);
+        status.present = true;
+        status.enabled = key->enabled.load();
+        status.hops = key->hops;
+        status.ecmtime = key->ecmtime;
+        status.pmt = key->pmt_pid;
+        status.adapter = key->adapter;
+        if (status.enabled) {
+            status.caid = key->caid;
+            status.info_pid = key->info_pid;
+        }
+        status.ecmpids = get_key_ecmpids(id);
+        status.cardsystem = state_text(key->cardsystem);
+        status.reader = state_text(key->reader);
+        status.from = state_text(key->from);
+        status.protocol = state_text(key->protocol);
+    }
+    status.channel = get_channel_for_key(id);
+    return status;
+}
+
+constexpr StateMember<KeyStatus> key_columns[] = {
+    StateMember<KeyStatus>::field<&KeyStatus::enabled>("enabled"),
+    StateMember<KeyStatus>::field<&KeyStatus::hops>("hops"),
+    StateMember<KeyStatus>::field<&KeyStatus::ecmtime>("ecmtime"),
+    StateMember<KeyStatus>::field<&KeyStatus::pmt>("pmt"),
+    StateMember<KeyStatus>::field<&KeyStatus::ecmpids>("ecmpids"),
+    StateMember<KeyStatus>::field<&KeyStatus::caid>("caid"),
+    StateMember<KeyStatus>::field<&KeyStatus::info_pid>("info_pid"),
+    StateMember<KeyStatus>::field<&KeyStatus::adapter>("adapter"),
+    StateMember<KeyStatus>::field<&KeyStatus::cardsystem>("cardsystem"),
+    StateMember<KeyStatus>::field<&KeyStatus::reader>("reader"),
+    StateMember<KeyStatus>::field<&KeyStatus::from>("from"),
+    StateMember<KeyStatus>::field<&KeyStatus::protocol>("protocol"),
+    StateMember<KeyStatus>::field<&KeyStatus::channel>("channel"),
 };
 } // namespace
 
-constinit const std::span<const StateField> dvbapi_sym{dvbapi_fields};
+constinit const StateGroup dvbapi_status =
+    StateExport<capture_key, key_columns>::group("keys", "key_", MAX_KEYS);

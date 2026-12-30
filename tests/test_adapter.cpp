@@ -33,9 +33,9 @@
 #include <thread>
 #include <unistd.h>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
-std::string get_adapter_name(int aid);
 int get_adapter_ccerrs(int aid);
 int get_adapter_ccerrs2(int aid);
 int get_adapter_decerrs(int aid);
@@ -181,15 +181,29 @@ int test_describe_adapter_large_plp_ds() {
     return 0;
 }
 
+static std::optional<StateValue> read_adapter_status(std::string_view name,
+                                                     int id) {
+    const auto column =
+        std::ranges::find(adapter_status.fields, name, &StateName::json);
+    if (column == adapter_status.fields.end())
+        return std::nullopt;
+    return adapter_status.read_field(
+        id, static_cast<std::size_t>(column - adapter_status.fields.begin()));
+}
+
 int test_get_adapter_name() {
     adapter ad{};
-    a[0] = &ad;
+    auto *saved = std::exchange(a[0], &ad);
     ad.adapter_name.assign(1200, 'x');
-    const auto name = get_adapter_name(0);
+    const auto name = read_adapter_status("name", 0);
     a[0] = nullptr;
+    const auto missing = read_adapter_status("name", 0);
+    a[0] = saved;
 
-    ASSERT(name == ad.adapter_name, "name survives beyond the old buffer");
-    ASSERT(get_adapter_name(0).empty(), "no adapter, empty name");
+    ASSERT(name && *name == StateValue{ad.adapter_name},
+           "name survives beyond the old buffer");
+    ASSERT(missing && *missing == StateValue{std::string{}},
+           "no adapter, empty name");
     return 0;
 }
 
@@ -653,14 +667,10 @@ int test_get_adapter_ccerrs() {
                  "ccerrs sums cc_err of all ACTIVE pids");
 
     // The web interface reads ad_ccerr from the adapter symbols.
-    const auto cc =
-        std::ranges::find(adapters_sym, "ad_ccerr", &StateField::name);
-    ASSERT(cc != adapters_sym.end(),
-           "ad_ccerr is registered for the web interface");
-    const auto value = cc->read(0);
-    ASSERT(std::holds_alternative<std::int64_t>(value), "ad_ccerr is numeric");
-    ASSERT_EQUAL(std::get<std::int64_t>(value), 81,
-                 "ad_ccerr reads get_adapter_ccerrs");
+    const auto value = read_adapter_status("ccerr", 0);
+    ASSERT(value && std::holds_alternative<std::int64_t>(*value),
+           "ccerr is numeric");
+    ASSERT_EQUAL(std::get<std::int64_t>(*value), 81, "status counter");
 
     a[0] = nullptr;
     ASSERT_EQUAL(get_adapter_ccerrs(0), 0, "no adapter, no ccerrs");
@@ -688,14 +698,10 @@ int test_get_adapter_ccerrs2() {
                  "ccerrs2 sums cc_err2 of all ACTIVE pids");
 
     // The web interface reads ad_ccerr2 from the adapter symbols.
-    const auto cc2 =
-        std::ranges::find(adapters_sym, "ad_ccerr2", &StateField::name);
-    ASSERT(cc2 != adapters_sym.end(),
-           "ad_ccerr2 is registered for the web interface");
-    const auto value = cc2->read(0);
-    ASSERT(std::holds_alternative<std::int64_t>(value), "ad_ccerr2 is numeric");
-    ASSERT_EQUAL(std::get<std::int64_t>(value), 57,
-                 "ad_ccerr2 reads get_adapter_ccerrs2");
+    const auto value = read_adapter_status("ccerr2", 0);
+    ASSERT(value && std::holds_alternative<std::int64_t>(*value),
+           "ccerr2 is numeric");
+    ASSERT_EQUAL(std::get<std::int64_t>(*value), 57, "status counter");
 
     a[0] = nullptr;
     ASSERT_EQUAL(get_adapter_ccerrs2(0), 0, "no adapter, no ccerrs2");
@@ -745,14 +751,10 @@ int test_get_adapter_decerrs() {
                  "decerrs sums dec_err of all ACTIVE pids");
 
     // The web interface reads ad_decerr from the adapter symbols.
-    const auto dec =
-        std::ranges::find(adapters_sym, "ad_decerr", &StateField::name);
-    ASSERT(dec != adapters_sym.end(),
-           "ad_decerr is registered for the web interface");
-    const auto value = dec->read(0);
-    ASSERT(std::holds_alternative<std::int64_t>(value), "ad_decerr is numeric");
-    ASSERT_EQUAL(std::get<std::int64_t>(value), 90,
-                 "ad_decerr reads get_adapter_decerrs");
+    const auto value = read_adapter_status("decerr", 0);
+    ASSERT(value && std::holds_alternative<std::int64_t>(*value),
+           "decerr is numeric");
+    ASSERT_EQUAL(std::get<std::int64_t>(*value), 90, "status counter");
 
     a[0] = nullptr;
     ASSERT_EQUAL(get_adapter_decerrs(0), 0, "no adapter, no decerrs");

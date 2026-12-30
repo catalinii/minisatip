@@ -336,12 +336,19 @@ rm -rf minisatip
 
 ## Status API
 
-`GET /state.json` returns server, tuner and stream status. Array indexes
-identify the corresponding slots, including inactive slots. Optional
-subsystems add their fields when enabled at build time.
+`GET /state.json` returns `server` and `tuners` objects, plus arrays of
+`adapters` and `streams`. Features enabled at build time can add `keys` and
+`ca_devices` arrays or additional adapter fields.
 
-Each subsystem declares its exported fields with typed readers. The
-serializer lives in [src/api/state_json.cpp](src/api/state_json.cpp).
+Each array contains objects with an explicit `id`. Unallocated slots are
+omitted, so consumers should use IDs and `stream.adapter` to associate
+records. This replaces the previous parallel arrays such as `ad_freq`
+and `st_adapter`. Deploy the updated `status.html` and `satfinder.html`
+together with the binary.
+
+Each subsystem collects its state into a separate struct. A field can name a
+data member or a computed method, and both use the same serialization path
+in [src/api/state_json.cpp](src/api/state_json.cpp).
 
 ## Contributing
 

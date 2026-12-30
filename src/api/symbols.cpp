@@ -21,20 +21,23 @@
  */
 #include "symbols.h"
 
-std::span<const std::span<const StateField>> state_fields() {
-    static const std::span<const StateField> groups[] = {
-        adapters_sym, stream_sym, minisatip_sym,
+#include <utility>
+#include <vector>
+
+StateValue StateGroup::read_field(int index, std::size_t column) const {
+    std::vector<StateValue> values(fields.size());
+    read_row(index, values);
+    return std::move(values.at(column));
+}
+
+std::span<const StateGroup> state_groups() {
+    static const StateGroup groups[] = {
+        adapter_status, tuner_status, stream_status, server_status,
 #ifndef DISABLE_DVBCA
-        ca_sym,
+        ca_status,
 #endif
 #ifndef DISABLE_DVBAPI
-        dvbapi_sym,
-#endif
-#ifndef DISABLE_SATIPCLIENT
-        satipc_sym,
-#endif
-#ifndef DISABLE_PMT
-        pmt_sym,
+        dvbapi_status,
 #endif
     };
     return groups;

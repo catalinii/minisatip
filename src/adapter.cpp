@@ -19,6 +19,7 @@
  */
 
 #include <algorithm>
+#include <bit>
 #include <fcntl.h>
 #include <poll.h>
 #include <ranges>
@@ -1504,12 +1505,6 @@ adapter *get_adapter1(int aid, const char *file, int line) {
     return ad;
 }
 
-inline adapter *get_configured_adapter_nw(int aid) {
-    if (aid < 0 || aid >= MAX_ADAPTERS || disabled[aid])
-        return NULL;
-    return get_adapter_slot(aid);
-}
-
 char *itoa_positive(char *dest, int val) {
     dest[0] = 0;
     if (val >= 0)
@@ -2407,11 +2402,6 @@ static std::string get_all_delsys(int aid) {
     return result;
 }
 
-std::string get_adapter_name(int aid) {
-    const auto *ad = get_configured_adapter_nw(aid);
-    return ad ? ad->adapter_name : std::string{};
-}
-
 int get_adapter_ccerrs(int aid) {
     adapter *ad = get_adapter_nw(aid);
     if (!ad)
@@ -2448,149 +2438,168 @@ int get_adapter_decerrs(int aid) {
     return dec;
 }
 
-int get_adapter_fe(int aid) {
-    int fe;
-    int i;
-    adapter *ad = get_adapter_nw(aid);
-    if (!ad)
-        return 0;
-    fe = ad->tp.fe.value_or(0);
-    if (fe == 0)
-        return 0;
-
-    for (i = 0; i < std::ssize(fe_map); i++)
-        if (fe_map[i] == fe - 1)
-            return i + 1;
-    return -1;
-}
-
-#define ADAPTER_TP_GETTER(name, field, default_val)                            \
-    int get_adapter_##name(int aid) {                                          \
-        adapter *ad = get_adapter_nw(aid);                                     \
-        return ad ? ad->tp.field.value_or(default_val) : default_val;          \
-    }
-
-ADAPTER_TP_GETTER(diseqc, diseqc, 0)
-ADAPTER_TP_GETTER(freq, freq, 0)
-ADAPTER_TP_GETTER(pol, pol, 0)
-ADAPTER_TP_GETTER(sr, sr, 0)
-ADAPTER_TP_GETTER(bw, bw, 8000000)
-ADAPTER_TP_GETTER(plp_isi, plp_isi, -1)
-ADAPTER_TP_GETTER(sys, sys, SYS_UNDEFINED)
-ADAPTER_TP_GETTER(mtype, mtype, QAM_AUTO)
-ADAPTER_TP_GETTER(t2id, t2id, 0)
-ADAPTER_TP_GETTER(c2tft, c2tft, 0)
-ADAPTER_TP_GETTER(ds, ds, -1)
-ADAPTER_TP_GETTER(pls_code, pls_code, -1)
-ADAPTER_TP_GETTER(sm, sm, 0)
-ADAPTER_TP_GETTER(gi, gi, GUARD_INTERVAL_AUTO)
-
-// Slot readers for the status API; a null slot reads as zero.
-// Unlike get_adapter_nw, present-but-disabled adapters still read.
-int get_adapter_enabled(int aid) {
-    adapter *ad = get_adapter_slot(aid);
-    return ad ? ad->enabled.load() : 0;
-}
-int get_adapter_type(int aid) {
-    adapter *ad = get_adapter_slot(aid);
-    return ad ? ad->type : 0;
-}
-int get_adapter_strength(int aid) {
-    adapter *ad = get_adapter_slot(aid);
-    return ad ? ad->strength : 0;
-}
-int get_adapter_snr(int aid) {
-    adapter *ad = get_adapter_slot(aid);
-    return ad ? ad->snr : 0;
-}
-int get_adapter_db(int aid) {
-    adapter *ad = get_adapter_slot(aid);
-    return ad ? ad->db : 0;
-}
-int get_adapter_ber(int aid) {
-    adapter *ad = get_adapter_slot(aid);
-    return ad ? (int)ad->ber : 0;
-}
-// master_sid/sid_cnt are ints read as one byte, as before.
-// GCC and clang support offsetof() on this non-standard-layout struct
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Winvalid-offsetof"
-int get_adapter_master(int aid) {
-    adapter *ad = get_adapter_slot(aid);
-    if (!ad)
-        return 0;
-    return *(uint8_t *)((char *)ad + offsetof(adapter, master_sid));
-}
-int get_adapter_sidcount(int aid) {
-    adapter *ad = get_adapter_slot(aid);
-    if (!ad)
-        return 0;
-    return *(uint8_t *)((char *)ad + offsetof(adapter, sid_cnt));
-}
-#pragma GCC diagnostic pop
-int get_adapter_pa(int aid) {
-    adapter *ad = get_adapter_slot(aid);
-    return ad ? ad->pa : 0;
-}
-int get_adapter_fn(int aid) {
-    adapter *ad = get_adapter_slot(aid);
-    return ad ? ad->fn : 0;
-}
-
 namespace {
-const StateField adapters_fields[] = {
-    {"ad_enabled", MAX_ADAPTERS, get_adapter_enabled},
-    {"ad_type", MAX_ADAPTERS, get_adapter_type},
-    {"ad_pos", MAX_ADAPTERS, get_adapter_diseqc},
-    {"ad_freq", MAX_ADAPTERS,
-     [](int i) {
-         return static_cast<int>(static_cast<float>(get_adapter_freq(i)) *
-                                 (1.f / 1000));
-     }},
-    {"ad_strength", MAX_ADAPTERS, get_adapter_strength},
-    {"ad_snr", MAX_ADAPTERS, get_adapter_snr},
-    {"ad_db", MAX_ADAPTERS, get_adapter_db},
-    {"ad_ber", MAX_ADAPTERS, get_adapter_ber},
-    {"ad_pol", MAX_ADAPTERS, get_adapter_pol},
-    {"ad_sr", MAX_ADAPTERS,
-     [](int i) {
-         return static_cast<int>(static_cast<float>(get_adapter_sr(i)) *
-                                 (1.f / 1000));
-     }},
-    {"ad_bw", MAX_ADAPTERS,
-     [](int i) {
-         return static_cast<int>(static_cast<float>(get_adapter_bw(i)) *
-                                 (1.f / 1000));
-     }},
-    {"ad_stream", MAX_ADAPTERS, get_adapter_plp_isi},
-    {"ad_fe", MAX_ADAPTERS, get_adapter_fe},
-    {"ad_master", MAX_ADAPTERS, get_adapter_master},
-    {"ad_sidcount", MAX_ADAPTERS, get_adapter_sidcount},
-    {"ad_phyad", MAX_ADAPTERS, get_adapter_pa},
-    {"ad_phyfd", MAX_ADAPTERS, get_adapter_fn},
-    {"ad_sys", MAX_ADAPTERS, get_adapter_sys},
-    {"ad_mtype", MAX_ADAPTERS, get_adapter_mtype},
-    {"ad_t2id", MAX_ADAPTERS, get_adapter_t2id},
-    {"ad_c2tft", MAX_ADAPTERS, get_adapter_c2tft},
-    {"ad_plp", MAX_ADAPTERS, get_adapter_ds},
-    {"ad_plsc", MAX_ADAPTERS, get_adapter_pls_code},
-    {"ad_sm", MAX_ADAPTERS, get_adapter_sm},
-    {"ad_gi", MAX_ADAPTERS, get_adapter_gi},
-    {"ad_allsys", MAX_ADAPTERS, get_all_delsys},
-    {"ad_pids", MAX_ADAPTERS, adapter_pids},
-    {"ad_ccerr", MAX_ADAPTERS, get_adapter_ccerrs},
-    {"ad_ccerr2", MAX_ADAPTERS, get_adapter_ccerrs2},
-    {"ad_decerr", MAX_ADAPTERS, get_adapter_decerrs},
-    state_scalar("tuner_s2", [] { return tuner_s2; }),
-    state_scalar("tuner_t2", [] { return tuner_t2; }),
-    state_scalar("tuner_c2", [] { return tuner_c2; }),
-    state_scalar("tuner_t", [] { return tuner_t; }),
-    state_scalar("tuner_c", [] { return tuner_c; }),
-    state_scalar("tuner_ac", [] { return tuner_ac; }),
-    state_scalar("tuner_at", [] { return tuner_at; }),
-    {"ad_disabled", MAX_ADAPTERS, [](int i) { return disabled[i]; }},
-    {"ad_adapter_names", MAX_ADAPTERS, get_adapter_name},
+struct AdapterStatus {
+    bool present{};
+    int enabled{}, type{}, pos{}, strength{}, snr{}, db{}, ber{}, pol{};
+    int stream{-1}, fe{}, master{}, sidcount{}, phyad{}, phyfd{};
+    int sys{SYS_UNDEFINED}, mtype{QAM_AUTO}, t2id{}, c2tft{}, plp{-1}, plsc{-1};
+    int sm{}, gi{GUARD_INTERVAL_AUTO}, ccerr{}, ccerr2{}, decerr{}, disabled{};
+    int frequency{}, symbol_rate{}, bandwidth{8000000};
+    std::string name, allsys, pids;
+#ifndef DISABLE_PMT
+    std::string channel, pmt;
+#endif
+#ifndef DISABLE_SATIPCLIENT
+    std::string satip;
+    int satip_transport_type{};
+#endif
+
+    static int kilo_units(int value) {
+        return static_cast<int>(static_cast<float>(value) * (1.f / 1000));
+    }
+    int frequency_mhz() const { return kilo_units(frequency); }
+    int symbol_rate_ksps() const { return kilo_units(symbol_rate); }
+    int bandwidth_khz() const { return kilo_units(bandwidth); }
+};
+
+int status_frontend(int frontend) {
+    if (frontend == 0)
+        return 0;
+    const auto match = std::ranges::find(fe_map, frontend - 1);
+    return match == std::end(fe_map)
+               ? -1
+               : static_cast<int>(match - std::begin(fe_map)) + 1;
+}
+
+// These counters were exported as the first byte of the underlying int.
+int status_counter_byte(int value) {
+    return std::bit_cast<std::array<std::uint8_t, sizeof(int)>>(value).front();
+}
+
+AdapterStatus capture_adapter(int id) {
+    AdapterStatus status;
+    auto *ad = get_adapter_slot(id);
+    if (!ad) {
+        status.disabled = disabled[id];
+        return status;
+    }
+    status.present = true;
+    status.enabled = ad->enabled.load();
+    status.type = ad->type;
+    status.strength = ad->strength;
+    status.snr = ad->snr;
+    status.db = ad->db;
+    status.ber = static_cast<int>(ad->ber);
+    status.master = status_counter_byte(ad->master_sid);
+    status.sidcount = status_counter_byte(ad->sid_cnt);
+    status.phyad = ad->pa;
+    status.phyfd = ad->fn;
+    status.disabled = disabled[id];
+    if (!status.disabled)
+        status.name = ad->adapter_name;
+#ifndef DISABLE_SATIPCLIENT
+    if (const auto *server = satip[id]) {
+        status.satip = state_text(server->sip);
+        status.satip_transport_type = server->transport_type;
+    }
+#endif
+    if (!status.enabled)
+        return status;
+    const auto &tp = ad->tp;
+    status.pos = tp.diseqc.value_or(0);
+    status.frequency = tp.freq.value_or(0);
+    status.pol = tp.pol.value_or(0);
+    status.symbol_rate = tp.sr.value_or(0);
+    status.bandwidth = tp.bw.value_or(8000000);
+    status.stream = tp.plp_isi.value_or(-1);
+    status.fe = status_frontend(tp.fe.value_or(0));
+    status.sys = tp.sys.value_or(SYS_UNDEFINED);
+    status.mtype = tp.mtype.value_or(QAM_AUTO);
+    status.t2id = tp.t2id.value_or(0);
+    status.c2tft = tp.c2tft.value_or(0);
+    status.plp = tp.ds.value_or(-1);
+    status.plsc = tp.pls_code.value_or(-1);
+    status.sm = tp.sm.value_or(0);
+    status.gi = tp.gi.value_or(GUARD_INTERVAL_AUTO);
+    status.allsys = get_all_delsys(id);
+    status.pids = adapter_pids(id);
+    status.ccerr = get_adapter_ccerrs(id);
+    status.ccerr2 = get_adapter_ccerrs2(id);
+    status.decerr = get_adapter_decerrs(id);
+#ifndef DISABLE_PMT
+    status.channel = get_channel_for_adapter(id);
+    status.pmt = get_pmt_for_adapter(id);
+#endif
+    return status;
+}
+
+constexpr StateMember<AdapterStatus> adapter_columns[] = {
+    StateMember<AdapterStatus>::field<&AdapterStatus::enabled>("enabled"),
+    StateMember<AdapterStatus>::field<&AdapterStatus::type>("type"),
+    StateMember<AdapterStatus>::field<&AdapterStatus::pos>("pos"),
+    StateMember<AdapterStatus>::field<&AdapterStatus::frequency_mhz>("freq"),
+    StateMember<AdapterStatus>::field<&AdapterStatus::strength>("strength"),
+    StateMember<AdapterStatus>::field<&AdapterStatus::snr>("snr"),
+    StateMember<AdapterStatus>::field<&AdapterStatus::db>("db"),
+    StateMember<AdapterStatus>::field<&AdapterStatus::ber>("ber"),
+    StateMember<AdapterStatus>::field<&AdapterStatus::pol>("pol"),
+    StateMember<AdapterStatus>::field<&AdapterStatus::stream>("stream"),
+    StateMember<AdapterStatus>::field<&AdapterStatus::fe>("fe"),
+    StateMember<AdapterStatus>::field<&AdapterStatus::master>("master"),
+    StateMember<AdapterStatus>::field<&AdapterStatus::sidcount>("sidcount"),
+    StateMember<AdapterStatus>::field<&AdapterStatus::phyad>("phyad"),
+    StateMember<AdapterStatus>::field<&AdapterStatus::phyfd>("phyfd"),
+    StateMember<AdapterStatus>::field<&AdapterStatus::sys>("sys"),
+    StateMember<AdapterStatus>::field<&AdapterStatus::mtype>("mtype"),
+    StateMember<AdapterStatus>::field<&AdapterStatus::t2id>("t2id"),
+    StateMember<AdapterStatus>::field<&AdapterStatus::c2tft>("c2tft"),
+    StateMember<AdapterStatus>::field<&AdapterStatus::plp>("plp"),
+    StateMember<AdapterStatus>::field<&AdapterStatus::plsc>("plsc"),
+    StateMember<AdapterStatus>::field<&AdapterStatus::sm>("sm"),
+    StateMember<AdapterStatus>::field<&AdapterStatus::gi>("gi"),
+    StateMember<AdapterStatus>::field<&AdapterStatus::allsys>("allsys"),
+    StateMember<AdapterStatus>::field<&AdapterStatus::pids>("pids"),
+    StateMember<AdapterStatus>::field<&AdapterStatus::ccerr>("ccerr"),
+    StateMember<AdapterStatus>::field<&AdapterStatus::ccerr2>("ccerr2"),
+    StateMember<AdapterStatus>::field<&AdapterStatus::decerr>("decerr"),
+    StateMember<AdapterStatus>::field<&AdapterStatus::disabled>("disabled"),
+    StateMember<AdapterStatus>::field<&AdapterStatus::symbol_rate_ksps>("sr"),
+    StateMember<AdapterStatus>::field<&AdapterStatus::bandwidth_khz>("bw"),
+    StateMember<AdapterStatus>::field<&AdapterStatus::name>("name",
+                                                            "adapter_names"),
+#ifndef DISABLE_PMT
+    StateMember<AdapterStatus>::field<&AdapterStatus::channel>("channel"),
+    StateMember<AdapterStatus>::field<&AdapterStatus::pmt>("pmt"),
+#endif
+#ifndef DISABLE_SATIPCLIENT
+    StateMember<AdapterStatus>::field<&AdapterStatus::satip>("satip"),
+    StateMember<AdapterStatus>::field<&AdapterStatus::satip_transport_type>(
+        "satip_transport_type"),
+#endif
+};
+
+struct TunerStatus {
+    int s2, t2, c2, t, c, ac, at;
+};
+
+TunerStatus capture_tuners(int) {
+    return {tuner_s2, tuner_t2, tuner_c2, tuner_t, tuner_c, tuner_ac, tuner_at};
+}
+
+constexpr StateMember<TunerStatus> tuner_columns[] = {
+    StateMember<TunerStatus>::field<&TunerStatus::s2>("s2"),
+    StateMember<TunerStatus>::field<&TunerStatus::t2>("t2"),
+    StateMember<TunerStatus>::field<&TunerStatus::c2>("c2"),
+    StateMember<TunerStatus>::field<&TunerStatus::t>("t"),
+    StateMember<TunerStatus>::field<&TunerStatus::c>("c"),
+    StateMember<TunerStatus>::field<&TunerStatus::ac>("ac"),
+    StateMember<TunerStatus>::field<&TunerStatus::at>("at"),
 };
 } // namespace
 
-constinit const std::span<const StateField> adapters_sym{adapters_fields};
+constinit const StateGroup adapter_status =
+    StateExport<capture_adapter, adapter_columns>::group("adapters", "ad_",
+                                                         MAX_ADAPTERS);
+constinit const StateGroup tuner_status =
+    StateExport<capture_tuners, tuner_columns>::group("tuners", "tuner_");

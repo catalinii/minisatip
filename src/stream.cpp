@@ -1622,46 +1622,48 @@ int get_stream_buffered_size(int s_id) {
     return static_cast<int>(queued_bytes(s));
 }
 
-// Slot readers for the status API; a null slot reads as zero/empty.
-static int get_st_enabled(int i) {
-    if (i < 0 || i >= MAX_STREAMS)
-        return 0;
-    streams *sid = streams_pool[static_cast<size_t>(i)];
-    return sid ? sid->enabled.load() : 0;
-}
-
-static int get_st_play(int i) {
-    if (i < 0 || i >= MAX_STREAMS)
-        return 0;
-    streams *sid = streams_pool[static_cast<size_t>(i)];
-    return sid ? sid->do_play : 0;
-}
-
-static int get_st_adapter(int i) {
-    if (i < 0 || i >= MAX_STREAMS)
-        return 0;
-    streams *sid = streams_pool[static_cast<size_t>(i)];
-    return sid ? sid->adapter.load() : 0;
-}
-
-static std::string get_st_useragent(int i) {
-    const auto *sid = streams_pool[static_cast<size_t>(i)];
-    return sid ? state_text(sid->useragent) : std::string{};
-}
-
 namespace {
-const StateField stream_fields[] = {
-    {"st_enabled", MAX_STREAMS, get_st_enabled},
-    {"st_play", MAX_STREAMS, get_st_play},
-    {"st_adapter", MAX_STREAMS, get_st_adapter},
-    {"st_useragent", MAX_STREAMS, get_st_useragent},
-    {"st_rhost", MAX_STREAMS, stream_rhost},
-    {"st_rport", MAX_STREAMS, get_stream_rport},
-    {"st_proto", MAX_STREAMS, get_stream_protocol},
-    {"st_pids", MAX_STREAMS, stream_pids},
-    {"st_overflow", MAX_STREAMS, get_stream_overflow},
-    {"st_buffered", MAX_STREAMS, get_stream_buffered_size},
+struct StreamStatus {
+    bool present{};
+    int enabled{}, play{}, adapter{}, rport{}, overflow{}, buffered{};
+    std::string useragent, rhost, proto, pids;
+};
+
+StreamStatus capture_stream(int id) {
+    const auto *slot = streams_pool[static_cast<std::size_t>(id)];
+    if (!slot)
+        return {};
+    StreamStatus status;
+    status.present = true;
+    status.enabled = slot->enabled.load();
+    status.play = slot->do_play;
+    status.adapter = slot->adapter.load();
+    status.useragent = state_text(slot->useragent);
+    if (status.enabled) {
+        status.rhost = stream_rhost(id);
+        status.rport = get_stream_rport(id);
+        status.proto = get_stream_protocol(id);
+        status.pids = stream_pids(id);
+        status.overflow = get_stream_overflow(id);
+        status.buffered = get_stream_buffered_size(id);
+    }
+    return status;
+}
+
+constexpr StateMember<StreamStatus> stream_columns[] = {
+    StateMember<StreamStatus>::field<&StreamStatus::enabled>("enabled"),
+    StateMember<StreamStatus>::field<&StreamStatus::play>("play"),
+    StateMember<StreamStatus>::field<&StreamStatus::adapter>("adapter"),
+    StateMember<StreamStatus>::field<&StreamStatus::useragent>("useragent"),
+    StateMember<StreamStatus>::field<&StreamStatus::rhost>("rhost"),
+    StateMember<StreamStatus>::field<&StreamStatus::rport>("rport"),
+    StateMember<StreamStatus>::field<&StreamStatus::proto>("proto"),
+    StateMember<StreamStatus>::field<&StreamStatus::pids>("pids"),
+    StateMember<StreamStatus>::field<&StreamStatus::overflow>("overflow"),
+    StateMember<StreamStatus>::field<&StreamStatus::buffered>("buffered"),
 };
 } // namespace
 
-constinit const std::span<const StateField> stream_sym{stream_fields};
+constinit const StateGroup stream_status =
+    StateExport<capture_stream, stream_columns>::group("streams", "st_",
+                                                       MAX_STREAMS);
