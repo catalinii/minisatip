@@ -31,12 +31,9 @@ template <std::integral T> struct adl_serializer<std::atomic<T>> {
 };
 NLOHMANN_JSON_NAMESPACE_END
 
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_ONLY_SERIALIZE(BandwidthRates, bw, dmx)
-NLOHMANN_DEFINE_DERIVED_TYPE_NON_INTRUSIVE_ONLY_SERIALIZE(Counter,
-                                                          BandwidthRates, tbw,
-                                                          reads, writes,
-                                                          fwrites, ns_read, tt,
-                                                          buffered, dropped)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_ONLY_SERIALIZE(Counters, bw, dmx, tbw, reads,
+                                                  writes, fwrites, ns_read, tt,
+                                                  buffered, dropped)
 
 namespace {
 using nlohmann::json;

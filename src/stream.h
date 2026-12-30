@@ -119,12 +119,9 @@ static inline streams *get_sid_nw(int i) {
     return (sid && sid->enabled) ? sid : NULL;
 }
 
-struct BandwidthRates {
-    std::atomic<std::int64_t> bw{}, dmx{};
-};
-
-struct Counter : BandwidthRates {
-    std::atomic<std::int64_t> tbw{}, ns_read{}, tt{}, buffered{}, dropped{};
+struct Counters {
+    std::atomic<std::int64_t> bw{}, dmx{}, tbw{}, ns_read{}, tt{}, buffered{},
+        dropped{};
     std::atomic<std::uint32_t> reads{}, writes{}, fwrites{};
 };
 
@@ -143,7 +140,7 @@ struct BandwidthSampler {
   private:
     std::int64_t last_update{};
     mutable std::mutex sample_mutex;
-    Counter published{};
+    Counters published{};
 };
 
 extern BandwidthSampler bandwidth_counters;
