@@ -856,13 +856,10 @@ int flush_stream(streams *sid, struct iovec *iov, int iiov, int64_t ctime) {
             }
         }
         if (rv > 0) {
-            bandwidth_counters.sent_bytes.fetch_add(rv,
-                                                    std::memory_order_relaxed);
-            bandwidth_counters.write_calls.fetch_add(1,
-                                                     std::memory_order_relaxed);
+            bandwidth_counters.sent_bytes += rv;
+            bandwidth_counters.write_calls++;
         } else if (srt_failed) {
-            bandwidth_counters.failed_write_calls.fetch_add(
-                1, std::memory_order_relaxed);
+            bandwidth_counters.failed_write_calls++;
         }
     } else
 #endif
@@ -1215,7 +1212,7 @@ int process_dmx(sockets *s) {
     ad->rlen = rlen;
     stime = getTickUs();
     if (ad->type != ADAPTER_CI)
-        bandwidth_counters.dmx_bytes.fetch_add(rlen, std::memory_order_relaxed);
+        bandwidth_counters.dmx_bytes += rlen;
 
     LOGM("process_dmx start called for adapter %d -> %d out of %d bytes "
          "read, "
@@ -1236,9 +1233,8 @@ int process_dmx(sockets *s) {
         if (sid->adapter == ad->id)
             process_packets_for_stream(sid, ad);
 
-    bandwidth_counters.read_time_us.fetch_add(getTickUs() - stime,
-                                              std::memory_order_relaxed);
-    bandwidth_counters.read_calls.fetch_add(1, std::memory_order_relaxed);
+    bandwidth_counters.read_time_us += getTickUs() - stime;
+    bandwidth_counters.read_calls++;
     s->rlen = 0;
     //      if(!found)LOG("pid not found = %d -> 1:%d 2:%d
     //      1&1f=%d",pid,s->buf[1],s->buf[2],s->buf[1]&0x1f); LOG("done send
