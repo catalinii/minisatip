@@ -30,6 +30,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <getopt.h>
+#include <mutex>
 #include <net/if.h>
 #include <netdb.h>
 #include <netinet/in.h>
@@ -1355,19 +1356,22 @@ void Counters::publish_interval(std::int64_t now) {
     const auto dmx_kib = dmx_read / 1024;
     const auto read_average = read_time / read_count;
     const auto read_time_ms = read_time / 1000;
-    {
-        std::lock_guard lock(published_mutex);
-        bw.store(sent_kib, order);
-        dmx.store(dmx_kib, order);
-        tbw.store(total / total_divisor, order);
-        ns_read.store(read_average, order);
-        tt.store(read_time_ms, order);
-        buffered.store(interval_buffered, order);
-        dropped.store(interval_dropped, order);
-        reads.store(read_count, order);
-        writes.store(write_count, order);
-        fwrites.store(failed_writes, order);
-    }
+
+    // Publish the version and fields in the same sequentially consistent order.
+    published_version++;
+    bw = sent_kib;
+    dmx = dmx_kib;
+    tbw = total / total_divisor;
+    ns_read = read_average;
+    tt = read_time_ms;
+    buffered = interval_buffered;
+    dropped = interval_dropped;
+    reads = read_count;
+    writes = write_count;
+    fwrites = failed_writes;
+    published_version++;
+    published_version.notify_all();
+
     LOG("BW %jd KB/s, DMX %jd KB/s, Buffered %.1f MB, Dropped: "
         "%.1f MB, ns/read %jd, r: %u, w: %u fw: %u, tt: %jd ms, memory "
         "%jd MB",

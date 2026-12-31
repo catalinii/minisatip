@@ -26,7 +26,7 @@ NLOHMANN_JSON_NAMESPACE_BEGIN
 template <std::integral T> struct adl_serializer<std::atomic<T>> {
     template <typename BasicJson>
     static void to_json(BasicJson &out, const std::atomic<T> &value) {
-        out = value.load(std::memory_order_relaxed);
+        out = value.load();
     }
 };
 NLOHMANN_JSON_NAMESPACE_END
@@ -324,10 +324,15 @@ std::string get_json_state() {
 }
 
 std::string get_json_bandwidth() {
-    json state;
-    {
-        std::lock_guard lock(bandwidth_counters.published_mutex);
-        state = bandwidth_counters;
+    const auto &version = bandwidth_counters.published_version;
+    for (;;) {
+        const auto before = version.load();
+        if (before % 2 != 0) {
+            version.wait(before);
+            continue;
+        }
+        const json state = bandwidth_counters;
+        if (version.load() == before)
+            return state.dump();
     }
-    return state.dump();
 }

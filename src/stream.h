@@ -5,7 +5,6 @@
 #include "socketworks.h"
 #include <atomic>
 #include <cstdint>
-#include <mutex>
 #include <string>
 #include <sys/socket.h>
 
@@ -130,13 +129,15 @@ struct Counters {
         dropped{};
     std::atomic<std::uint32_t> reads{}, writes{}, fwrites{};
 
-    void publish_interval(std::int64_t now);
-
   private:
+    friend int calculate_bw(sockets *s);
     friend std::string get_json_bandwidth();
 
+    void publish_interval(std::int64_t now);
+
     std::int64_t last_update{};
-    std::mutex published_mutex;
+    // An odd version marks a publication in progress.
+    std::atomic<std::uint32_t> published_version{};
 };
 
 extern Counters bandwidth_counters;
