@@ -20,7 +20,7 @@
 
 #include "minisatip.h"
 #include "adapter.h"
-#include "api/symbols.h"
+#include "api/state_json.h"
 #include "api/variables.h"
 #include "dvb.h"
 #include "pmt.h"
@@ -31,6 +31,8 @@
 #include "utils/dvb/dvb_support.h"
 #include "utils/ticks.h"
 #include "utils/uuid.h"
+
+#include <utility>
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -1583,8 +1585,6 @@ int read_http(sockets *s) {
     std::string_view url_sv = arg[1];
 
     if (url_sv == "/" DESC_XML) {
-        extern int tuner_s2, tuner_t, tuner_c, tuner_t2, tuner_c2, tuner_at,
-            tuner_ac;
         char adapters[400];
         char headers[500];
 
@@ -1619,35 +1619,19 @@ int read_http(sockets *s) {
         return 0;
     }
 
-    if (url_sv == "/state.json") {
-        char *json = (char *)malloc(JSON_STATE_MAXLEN);
-        char *sbuf = (char *)malloc(JSON_STRING_MAXLEN);
-        memset(sbuf, 0, JSON_STRING_MAXLEN);
-        int len =
-            get_json_state(json, JSON_STATE_MAXLEN, sbuf, JSON_STRING_MAXLEN);
-        http_response(
-            s, 200,
-            (char *)("Content-Type: application/json; charset=utf-8\r\n"
-                     "X-Content-Type-Options: nosniff\r\n"
-                     "Connection: close\r\n"
-                     "Access-Control-Allow-Origin: *"),
-            json, 0, len);
-        free(json);
-        free(sbuf);
-        return 0;
-    }
-
-    if (url_sv == "/bandwidth.json") {
-        char *json = (char *)malloc(JSON_BANDWIDTH_MAXLEN);
-        int len = get_json_bandwidth(json, JSON_BANDWIDTH_MAXLEN);
-        http_response(
-            s, 200,
-            (char *)("Content-Type: application/json; charset=utf-8\r\n"
-                     "X-Content-Type-Options: nosniff\r\n"
-                     "Connection: close\r\n"
-                     "Access-Control-Allow-Origin: *"),
-            json, 0, len);
-        free(json);
+    if (url_sv == "/state.json" || url_sv == "/bandwidth.json") {
+        const auto json =
+            url_sv == "/state.json" ? get_json_state() : get_json_bandwidth();
+        if (!std::in_range<int>(json.size())) {
+            http_response(s, 500, nullptr, nullptr, 0, 0);
+            return 0;
+        }
+        http_response(s, 200,
+                      "Content-Type: application/json; charset=utf-8\r\n"
+                      "X-Content-Type-Options: nosniff\r\n"
+                      "Connection: close\r\n"
+                      "Access-Control-Allow-Origin: *",
+                      json.data(), 0, static_cast<int>(json.size()));
         return 0;
     }
 
@@ -1685,9 +1669,15 @@ int read_http(sockets *s) {
             http_response(s, 200, ctype, NULL, 0, 0);
             return 0;
         }
-        if (strstr(ctype, "html") || strstr(ctype, "xml")) {
-            process_file(s, f, nl, ctype);
+        if (std::string_view{ctype}.contains("xml")) {
+            const auto rendered_xml = render_satip_xml(
+                std::string_view(f, static_cast<std::size_t>(nl)));
             closefile(f, nl);
+            if (std::in_range<int>(rendered_xml.size()))
+                http_response(s, 200, ctype, rendered_xml.data(), 0,
+                              static_cast<int>(rendered_xml.size()));
+            else
+                http_response(s, 500, nullptr, nullptr, 0, 0);
             return 0;
         }
 
@@ -2202,28 +2192,3 @@ void http_response(sockets *s, int rc, const char *ah, const char *desc,
     }
     sockets_writev_prio(s->id, iov, binary ? 2 : 1, 1);
 }
-
-#ifndef DISABLE_PMT
-int has_pmt = 1;
-#else
-int has_pmt = 0;
-#endif
-
-_symbols minisatip_sym[] = {
-    {"has_pmt", VAR_INT, &has_pmt, 1, 0, 0},
-    {"name_app", VAR_PSTRING, &opts.name_app, 0, 0, 0},
-    {"http_host", VAR_PSTRING, &opts.http_host, 0, 0, 0},
-    {"uuid", VAR_STRING, &opts.uuid, 0, 0, 0},
-    {"bootid", VAR_INT, &opts.bootid, 1, 0, 0},
-    {"deviceid", VAR_INT, &opts.device_id, 1, 0, 0},
-    {"http_port", VAR_INT, &opts.http_port, 1, 0, 0},
-    {"rtsp_host", VAR_PSTRING, &opts.rtsp_host, 0, 0, 0},
-    {"datetime_compile", VAR_PSTRING, &opts.datetime_compile, 0, 0, 0},
-    {"datetime_start", VAR_PSTRING, &opts.datetime_start, 0, 0, 0},
-    {"datetime_current", VAR_PSTRING, &opts.datetime_current, 0, 0, 0},
-    {"time_running", VAR_PSTRING, &opts.time_running, 0, 0, 0},
-    {"run_user", VAR_INT, &opts.run_user, 1, 0, 0},
-    {"run_pid", VAR_INT, &opts.run_pid, 1, 0, 0},
-    {"version", VAR_STRING, &app_version, 1, 0, 0},
-    {"command_line", VAR_PSTRING, &opts.command_line, 1, 0, 0},
-    {NULL, 0, NULL, 0, 0, 0}};

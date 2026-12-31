@@ -355,7 +355,7 @@ $(document).ready(function() {
     $.getJSON("state.json", function(state) {
 
         var sysvar = "<li>Minisatip satfinder</li>";
-        sysvar += "<li><B>Minisatip Version:</B> " + state['version'] + "  --  <B>Build date/time:</B> " + state['datetime_compile'] + "</li>"
+        sysvar += "<li><B>Minisatip Version:</B> " + state.server.version + "  --  <B>Build date/time:</B> " + state.server.datetime_compile + "</li>"
         sysvar += "</ul></div>"
 
         $(".serverdata").html(sysvar);
@@ -387,43 +387,31 @@ setInterval(function() {
     $.getJSON("state.json", function(data) {
 
 
-        var tuner_data = "";
-        var tuner_status;
-        $.each(data.ad_type, function(index, value) {
+        const tuners = data.adapters.filter(adapter => adapter.type != 0);
+        const selected = tuners.find(adapter => adapter.id === tuner) ?? tuners[0];
+        if (selected)
+            tuner = selected.id;
 
-            if (value != 0) {
-                if (data.ad_enabled[index] == 1) tuner_status = "enabled";
-                else tuner_status = "disabled";
-                var sysimg
-                if (data.ad_sys[index] != 0) sysimg = '<img src="' + sys[data.ad_sys[index]] + '.png"/>';
-                else sysimg = "";
-                var activity;
-                if (tuner == index) {
-                    activity = "active";
-                } else activity = "inactive";
-                tuner_data += "<div class='tuner_button " + activity + "' onclick='set_tuner(" + index + ");'>" + index + " " + sysimg + " " + tuner_status + "</div>"
-            }
-
-        });
+        let tuner_data = "";
+        for (const adapter of tuners) {
+            const id = adapter.id;
+            const tuner_status = adapter.enabled == 1 ? "enabled" : "disabled";
+            const sysimg = adapter.sys ? '<img src="' + sys[adapter.sys] + '.png"/>' : "";
+            const activity = tuner === id ? "active" : "inactive";
+            tuner_data += "<div class='tuner_button " + activity + "' onclick='set_tuner(" + id + ");'>" + id + " " + sysimg + " " + tuner_status + "</div>";
+        }
 
         $("div.tuner_list").html(tuner_data);
+        if (!selected) {
+            $(".str, .snr, .cc, .tuner").empty();
+            $(".pos_freq").text("inactive");
+            return;
+        }
 
-
-        var sig = parseInt(data.ad_strength[tuner] / 2.55);
-
-        if (data.ad_type[tuner] == 1 || ad_type[tuner] == 3)
-            var snr = parseInt(data.ad_snr[tuner] / 2.55);
-        else
-            var snr = parseInt(data.ad_snr[tuner] / 0.15);
-			var snrdb;
-		if (data.ad_db[tuner] >= 65535){
-			snrdb = "";
-			snr_hide="nod";
-		}
-			else {
-				snrdb = data.ad_db[tuner] / 10;
-				snr_hide="";
-			}
+        const sig = parseInt(selected.strength / 2.55);
+        const snr = parseInt(selected.snr / (selected.type == 1 || selected.type == 3 ? 2.55 : 0.15));
+        const snrdb = selected.db >= 65535 ? "" : selected.db / 10;
+        const snr_hide = selected.db >= 65535 ? "nod" : "";
         var x = 500 + snr * 6;
 if ( $( ".mute_button" ).is( ".unmuted" ) ) {
  
@@ -452,14 +440,14 @@ if ( $( ".mute_button" ).is( ".unmuted" ) ) {
 
         signal_snr = "<div class='level'><progress class='psnr " + snr_color + "' value='" + snr + "' max='100' />" + snr + "% <span class='" + snr_hide + "'>" + snrdb + "dB</span></div>";
         $(".snr").html(signal_snr);
-        $(".cc").html(data.ad_ccerr[tuner]);
+        $(".cc").html(selected.ccerr);
         $(".tuner").html(tuner);
         var pol = "";
-        if (data.ad_pol[tuner] == 1) pol = "V";
-        if (data.ad_pol[tuner] == 2) pol = "H";
-        if (data.ad_pol[tuner] == 3) pol = "R";
-        if (data.ad_pol[tuner] == 4) pol = "L";
-        if ((data.ad_pos[tuner]) != "0") $(".pos_freq").html(data.ad_pos[tuner] + " " + data.ad_freq[tuner] + pol);
+        if (selected.pol == 1) pol = "V";
+        if (selected.pol == 2) pol = "H";
+        if (selected.pol == 3) pol = "R";
+        if (selected.pol == 4) pol = "L";
+        if ((selected.pos) != "0") $(".pos_freq").html(selected.pos + " " + selected.freq + pol);
         else $(".pos_freq").html("inactive");
     }).fail(function() {
         console.log("Can not read data");

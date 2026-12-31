@@ -15,12 +15,11 @@
  * along with this program; if not, see <https://www.gnu.org/licenses/>.
  */
 #include "adapter.h"
-#include "api/symbols.h"
-#include "api/variables.h"
 #include "dvbapi.h"
 #include "minisatip.h"
 #include "pmt.h"
 #include "socketworks.h"
+#include "state_json_test.h"
 #include "tables.h"
 #include "utils.h"
 #include "utils/testing.h"
@@ -43,8 +42,6 @@ extern std::atomic<int> dvbapi_is_enabled;
 extern std::atomic<int> sock;
 extern std::atomic<int> dvbapi_sock;
 extern std::atomic<int> dvbapi_ca;
-extern char *get_channel_for_key(int key, char *dest, int max_size);
-char *get_key_ecmpids(int key, char *dest, int max_size);
 int dvbapi_add_pmt(adapter *ad, SPMT *pmt, int update);
 void dvbapi_close_socket();
 int pmt_del(int id);
@@ -174,7 +171,6 @@ int test_icam_mode_only_from_ecms() {
 
 int test_channel_falls_back_to_sid() {
     SPMT *pmt = new SPMT();
-    char dest[64];
     int id;
     SKey *k;
 
@@ -188,14 +184,12 @@ int test_channel_falls_back_to_sid() {
     k->pmt_id = 0;
 
     // No SDT seen: the name is empty, the SID still identifies it
-    get_channel_for_key(id, dest, sizeof(dest));
-    ASSERT(std::string_view(dest) == "unknown (SID 1234)",
+    ASSERT(status_record("keys", id).at("channel") == "unknown (SID 1234)",
            "channel must show unknown with the SID without SDT");
 
     // SDT seen: the name wins, and the SID rides along (#1610)
     strcpy(pmt->name, "Test Channel");
-    get_channel_for_key(id, dest, sizeof(dest));
-    ASSERT(std::string_view(dest) == "Test Channel (SID 1234)",
+    ASSERT(status_record("keys", id).at("channel") == "Test Channel (SID 1234)",
            "channel must show the SDT name and the SID");
 
     keys_del(id);
@@ -442,31 +436,20 @@ int test_key_ecmpids_lists_live_pids() {
     k->filter_id[2] = 9;
     k->pid[2] = 100; // same ECM pid, second filter
     k->pid[3] = 55;  // stale pid in a freed slot
-    char buf[128];
+    k->enabled = true;
+    ASSERT(status_record("keys", k->id).at("ecmpids") == "100,101",
+           "live pids listed once each");
 
-    ASSERT(get_key_ecmpids(k->id, buf, sizeof(buf)) == buf, "must return dest");
-    ASSERT(strcmp(buf, "100,101") == 0, "live pids listed once each");
+    std::ranges::fill(k->filter_id, -1);
+    ASSERT(status_record("keys", k->id).at("ecmpids") == "",
+           "no live filters reads empty");
+    ASSERT(status_record("keys", -1).is_null(), "invalid key reads empty");
+    ASSERT(status_record("keys", MAX_KEYS).is_null(),
+           "out of range key reads empty");
 
-    memset(k->filter_id, -1, sizeof(k->filter_id));
-    ASSERT(get_key_ecmpids(k->id, buf, sizeof(buf)) == buf, "must return dest");
-    ASSERT(buf[0] == 0, "no live filters reads empty");
-
-    ASSERT(get_key_ecmpids(-1, buf, sizeof(buf)) == buf, "must return dest");
-    ASSERT(buf[0] == 0, "invalid key reads empty");
-    ASSERT(get_key_ecmpids(MAX_KEYS, buf, sizeof(buf)) == buf,
-           "must return dest");
-    ASSERT(buf[0] == 0, "out of range key reads empty");
-
+    k->enabled = false;
     k->allocated = false;
     return 0;
-}
-
-// One int state field by name, or -1 when Cryptinfo can't read it.
-static int key_state(std::string_view name, int id) {
-    for (_symbols *s = dvbapi_sym; s->name; s++)
-        if (std::string_view(s->name) == name && s->type == VAR_FUNCTION_INT)
-            return reinterpret_cast<get_data_int>(s->addr)(id);
-    return -1;
 }
 
 // Cryptinfo takes CAID/ECM pid from ECM_INFO; reused slots start clean.
@@ -476,8 +459,8 @@ int test_cryptinfo_state_from_ecm_info() {
     int id = keys_add(0, pmt_id);
     ASSERT(id >= 0, "no key for the PMT");
 
-    ASSERT_EQUAL(key_state("key_caid", id), 0, "no ECM_INFO, no CAID yet");
-    ASSERT_EQUAL(key_state("key_caid", -1), 0, "no key, no CAID");
+    const auto before = status_record("keys", id);
+    ASSERT(before.at("caid") == 0, "no ECM_INFO, no CAID yet");
 
     // ECM_INFO: op, key, sid, caid, pid, provid, ecmtime, 4 strings, hops.
     std::array<unsigned char, 128> b{};
@@ -513,17 +496,21 @@ int test_cryptinfo_state_from_ecm_info() {
     s.sock = 0;
     dvbapi_reply(&s);
 
-    ASSERT_EQUAL(key_state("key_caid", id), 0x0500, "CAID comes from OSCam");
-    ASSERT_EQUAL(key_state("key_info_pid", id), 1111,
+    const auto status = status_record("keys", id);
+    ASSERT(status.is_object(), "active key status is missing");
+    ASSERT_EQUAL(status.at("caid").get<int>(), 0x0500, "CAID comes from OSCam");
+    ASSERT_EQUAL(status.at("info_pid").get<int>(), 1111,
                  "the ECM pid rides with the CAID");
-    ASSERT_EQUAL(key_state("key_ecmtime", id), 120, "ECMTIME still parses");
+    ASSERT_EQUAL(status.at("ecmtime").get<int>(), 120, "ECMTIME still parses");
 
     // The slot goes back and comes out again for another channel.
     keys_del(id);
+    ASSERT(status_record("keys", id).is_null(), "deleted key still visible");
     int again = keys_add(0, pmt_id);
     ASSERT(again >= 0, "no key on reuse");
     SKey *fresh = keys[static_cast<size_t>(again)];
-    ASSERT_EQUAL(key_state("key_caid", again), 0, "stale CAID must not show");
+    const auto reused = status_record("keys", again);
+    ASSERT(reused.at("caid") == 0, "stale CAID must not show");
     ASSERT(fresh->cardsystem[0] == 0 && fresh->reader[0] == 0,
            "stale reader info must not show");
 

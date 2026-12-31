@@ -19,8 +19,6 @@
  */
 #include "stream.h"
 #include "adapter.h"
-#include "api/symbols.h"
-#include "api/variables.h"
 #include "dvb.h"
 #include "minisatip.h"
 #include "pmt.h"
@@ -32,6 +30,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <getopt.h>
+#include <mutex>
 #include <net/if.h>
 #include <netdb.h>
 #include <netinet/in.h>
@@ -58,7 +57,6 @@
 #define DEFAULT_LOG LOG_STREAM
 
 SegmentedPool<streams *, STREAMS_BUCKETS> streams_pool;
-SMutex bw_mutex;
 extern int tuner_s2, tuner_t, tuner_c, tuner_t2, tuner_c2;
 int pmt_process_stream(adapter *ad);
 
@@ -698,13 +696,7 @@ close_streams_for_adapter(int ad, int except) {
     return 0;
 }
 
-// Counted by the stream and adapter threads, read by calculate_bw()
-std::atomic<int64_t> bw, bw_dmx, buffered_bytes, dropped_bytes, nsecs;
-std::atomic<uint32_t> reads, writes, failed_writes;
-int64_t tbw, bwtt;
-
-int64_t c_tbw, c_bw, c_bw_dmx, c_buffered, c_tt, c_dropped, c_ns_read;
-uint32_t c_reads, c_writes, c_failed_writes;
+Counters bandwidth_counters;
 
 uint64_t last_sd;
 
@@ -865,10 +857,10 @@ int flush_stream(streams *sid, struct iovec *iov, int iiov, int64_t ctime) {
             }
         }
         if (rv > 0) {
-            bw += rv;
-            writes++;
+            bandwidth_counters.sent_bytes += rv;
+            bandwidth_counters.write_calls++;
         } else if (srt_failed) {
-            failed_writes++;
+            bandwidth_counters.failed_write_calls++;
         }
     } else
 #endif
@@ -1221,7 +1213,7 @@ int process_dmx(sockets *s) {
     ad->rlen = rlen;
     stime = getTickUs();
     if (ad->type != ADAPTER_CI)
-        bw_dmx += rlen;
+        bandwidth_counters.dmx_bytes += rlen;
 
     LOGM("process_dmx start called for adapter %d -> %d out of %d bytes "
          "read, "
@@ -1242,8 +1234,8 @@ int process_dmx(sockets *s) {
         if (sid->adapter == ad->id)
             process_packets_for_stream(sid, ad);
 
-    nsecs += getTickUs() - stime;
-    reads++;
+    bandwidth_counters.read_time_us += getTickUs() - stime;
+    bandwidth_counters.read_calls++;
     s->rlen = 0;
     //      if(!found)LOG("pid not found = %d -> 1:%d 2:%d
     //      1&1f=%d",pid,s->buf[1],s->buf[2],s->buf[1]&0x1f); LOG("done send
@@ -1338,48 +1330,61 @@ int read_dmx(sockets *s) {
 #undef DEFAULT_LOG
 #define DEFAULT_LOG LOG_STREAM
 
-int calculate_bw(sockets *s) {
-    int64_t c_time = getTick();
+void Counters::publish_interval(std::int64_t now) {
+    if (last_update > now)
+        last_update = now;
+    if (now - last_update <= 1000)
+        return;
 
-    s->rtime = c_time;
-    if (bwtt > c_time)
-        bwtt = c_time;
-    if (c_time - bwtt > 1000) {
-        bwtt = c_time;
-        tbw += bw;
-        if (!reads)
-            reads = 1;
-        if (bw > 2000 || bw_dmx > 2000) {
-            std::lock_guard<SMutex> lock(bw_mutex);
-            c_bw = bw / 1024;
-            c_bw_dmx = bw_dmx / 1024;
-            c_tbw = tbw / 1024576;
-            c_ns_read = nsecs / reads;
-            c_reads = reads;
-            c_writes = writes;
-            c_failed_writes = failed_writes;
-            c_tt = nsecs / 1000;
-            c_buffered = buffered_bytes;
-            c_dropped = dropped_bytes;
-            LOG("BW %jd KB/s, DMX %jd KB/s, Buffered %.1f MB, Dropped: "
-                "%.1f "
-                "MB, ns/read %jd, r: %d, w: %d fw: %d, tt: %jd ms, memory "
-                "%jd "
-                "MB",
-                c_bw, c_bw_dmx, 1.0 * static_cast<double>(c_buffered) / 1048576,
-                1.0 * static_cast<double>(c_dropped) / 1048576, c_ns_read,
-                c_reads, c_writes, c_failed_writes, c_tt,
-                get_allocated_memory() / 1048576);
-        }
-        bw = 0;
-        bw_dmx = 0;
-        failed_writes = 0;
-        nsecs = 0;
-        reads = 0;
-        writes = 0;
-        buffered_bytes = 0;
-        dropped_bytes = 0;
-    }
+    last_update = now;
+    constexpr auto order = std::memory_order_relaxed;
+    const auto sent = sent_bytes.exchange(0, order);
+    const auto dmx_read = dmx_bytes.exchange(0, order);
+    const auto total = (total_bytes += sent);
+    const auto read_time = read_time_us.exchange(0, order);
+    const auto read_count = std::max(read_calls.exchange(0, order), 1U);
+    const auto write_count = write_calls.exchange(0, order);
+    const auto failed_writes = failed_write_calls.exchange(0, order);
+    const auto interval_buffered = buffered_bytes.exchange(0, order);
+    const auto interval_dropped = dropped_bytes.exchange(0, order);
+    if (sent <= 2000 && dmx_read <= 2000)
+        return;
+
+    // Keep the total bandwidth scale used by the status API.
+    constexpr std::int64_t total_divisor = 1024576;
+    const auto sent_kib = sent / 1024;
+    const auto dmx_kib = dmx_read / 1024;
+    const auto read_average = read_time / read_count;
+    const auto read_time_ms = read_time / 1000;
+
+    // Publish the version and fields in the same sequentially consistent order.
+    published_version++;
+    bw = sent_kib;
+    dmx = dmx_kib;
+    tbw = total / total_divisor;
+    ns_read = read_average;
+    tt = read_time_ms;
+    buffered = interval_buffered;
+    dropped = interval_dropped;
+    reads = read_count;
+    writes = write_count;
+    fwrites = failed_writes;
+    published_version++;
+    published_version.notify_all();
+
+    LOG("BW %jd KB/s, DMX %jd KB/s, Buffered %.1f MB, Dropped: "
+        "%.1f MB, ns/read %jd, r: %u, w: %u fw: %u, tt: %jd ms, memory "
+        "%jd MB",
+        sent_kib, dmx_kib, static_cast<double>(interval_buffered) / 1048576,
+        static_cast<double>(interval_dropped) / 1048576, read_average,
+        read_count, write_count, failed_writes, read_time_ms,
+        get_allocated_memory() / 1048576);
+}
+
+int calculate_bw(sockets *s) {
+    const auto now = getTick();
+    s->rtime = now;
+    bandwidth_counters.publish_interval(now);
     join_exited_threads();
     return 0;
 }
@@ -1529,126 +1534,20 @@ int get_stream_rport(int s_id) {
     return get_sockaddr_port(sid->sa);
 }
 
-char *get_stream_protocol(int s_id, char *dest, int max_size) {
-    int len = 0;
-    streams *s = get_sid_nw(s_id);
-    dest[0] = 0;
-
-    if (!s)
-        return dest;
-
-    if (s->type == STREAM_HTTP)
-        strlcatf(dest, max_size, len, "HTTP");
-    else if (s->type == STREAM_RTSP_UDP)
-        strlcatf(dest, max_size, len, "RTP/UDP");
-    else if (s->type == STREAM_RTSP_TCP)
-        strlcatf(dest, max_size, len, "RTP/TCP");
-    else if (s->type == STREAM_RTSP_SRT)
-        strlcatf(dest, max_size, len, "SRT");
-    else
-        strlcatf(dest, max_size, len, "unkown"); // RTP/MCAST ?
-    return dest;
-}
-
-char *get_stream_pids(int s_id, char *dest, int max_size) {
-    int len = 0;
-    int i;
-    streams *s = get_sid_nw(s_id);
-    adapter *ad;
-    dest[0] = 0;
-
-    if (!s)
-        return dest;
-
-    ad = get_adapter(s->adapter);
-
+std::string get_stream_pids(int id, const streams &stream) {
+    if (!stream.enabled)
+        return {};
+    const auto *ad = get_adapter_nw(stream.adapter.load());
     if (!ad)
-        return dest;
+        return {};
 
-    for (i = 0; i < MAX_PIDS; i++)
-        if (ad->pids[i].flags == PID_STATE_ACTIVE) {
-            if (ad->pids[i].has_stream(s_id)) {
-                if (ad->pids[i].pid == 8192)
-                    strlcatf(dest, max_size, len, "all,");
-                else
-                    strlcatf(dest, max_size, len, "%d,", ad->pids[i].pid);
-            }
-        }
-    if (len > 0) {
-        len--;
-        dest[len] = 0;
+    std::string result;
+    for (const auto &entry : ad->pids) {
+        if (entry.flags != PID_STATE_ACTIVE || !entry.sid.contains(id))
+            continue;
+        if (!result.empty())
+            result += ',';
+        result += entry.pid == 8192 ? "all" : std::to_string(entry.pid);
     }
-    return dest;
+    return result;
 }
-
-int get_stream_overflow(int s_id) {
-    streams *sid = get_sid_nw(s_id);
-    if (!sid)
-        return 0;
-    sockets *s = get_sockets(sid->rsock_id);
-    return s ? s->overflow : -1;
-}
-
-int get_stream_buffered_size(int s_id) {
-    streams *sid = get_sid_nw(s_id);
-    if (!sid)
-        return 0;
-    sockets *s = get_sockets(sid->rsock_id);
-    if (!s)
-        return 0;
-    return static_cast<int>(queued_bytes(s));
-}
-
-// Slot readers for the status API; a null slot reads as zero/empty.
-static int get_st_enabled(int i) {
-    if (i < 0 || i >= MAX_STREAMS)
-        return 0;
-    streams *sid = streams_pool[static_cast<size_t>(i)];
-    return sid ? sid->enabled.load() : 0;
-}
-
-static int get_st_play(int i) {
-    if (i < 0 || i >= MAX_STREAMS)
-        return 0;
-    streams *sid = streams_pool[static_cast<size_t>(i)];
-    return sid ? sid->do_play : 0;
-}
-
-static int get_st_adapter(int i) {
-    if (i < 0 || i >= MAX_STREAMS)
-        return 0;
-    streams *sid = streams_pool[static_cast<size_t>(i)];
-    return sid ? sid->adapter.load() : 0;
-}
-
-static char *get_st_useragent(int i, char *dest, int max_size) {
-    dest[0] = 0;
-    if (i < 0 || i >= MAX_STREAMS)
-        return dest;
-    streams *sid = streams_pool[static_cast<size_t>(i)];
-    if (sid)
-        _strncpy(dest, sid->useragent, max_size - 1);
-    return dest;
-}
-
-_symbols stream_sym[] = {
-    {"st_enabled", VAR_FUNCTION_INT, (void *)&get_st_enabled, 0, MAX_STREAMS,
-     0},
-    {"st_play", VAR_FUNCTION_INT, (void *)&get_st_play, 0, MAX_STREAMS, 0},
-    {"st_adapter", VAR_FUNCTION_INT, (void *)&get_st_adapter, 0, MAX_STREAMS,
-     0},
-    {"st_useragent", VAR_FUNCTION_STRING, (void *)&get_st_useragent, 0,
-     MAX_STREAMS, 0},
-    {"st_rhost", VAR_FUNCTION_STRING, (void *)&get_stream_rhost, 0, MAX_STREAMS,
-     0},
-    {"st_rport", VAR_FUNCTION_INT, (void *)&get_stream_rport, 0, MAX_STREAMS,
-     0},
-    {"st_proto", VAR_FUNCTION_STRING, (void *)&get_stream_protocol, 0,
-     MAX_STREAMS, 0},
-    {"st_pids", VAR_FUNCTION_STRING, (void *)&get_stream_pids, 0, MAX_STREAMS,
-     0},
-    {"st_overflow", VAR_FUNCTION_INT, (void *)&get_stream_overflow, 0,
-     MAX_STREAMS, 0},
-    {"st_buffered", VAR_FUNCTION_INT, (void *)&get_stream_buffered_size, 0,
-     MAX_STREAMS, 0},
-    {NULL, 0, NULL, 0, 0, 0}};

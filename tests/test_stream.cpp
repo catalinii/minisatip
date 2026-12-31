@@ -12,6 +12,7 @@
 #include "dvb.h"
 #include "minisatip.h"
 #include "socketworks.h"
+#include "state_json_test.h"
 #include "stream.h"
 #include "utils.h"
 #include "utils/testing.h"
@@ -296,8 +297,6 @@ int test_setup_stream_unspecified_vs_empty_pids() {
 }
 
 #ifndef DISABLE_SRT
-extern std::atomic<int64_t> bw;
-extern std::atomic<uint32_t> writes, failed_writes;
 int flush_stream(streams *sid, struct iovec *iov, int iiov, int64_t ctime);
 
 int test_flush_stream_srt_accounts_bw() {
@@ -321,27 +320,32 @@ int test_flush_stream_srt_accounts_bw() {
 
     mock_srt_fail = 0;
     mock_srt_calls = 0;
-    int64_t bw0 = bw;
-    uint32_t w0 = writes;
+    const auto &counters = bandwidth_counters;
+    const auto bw0 = counters.sent_bytes.load();
+    const auto w0 = counters.write_calls.load();
     uint32_t sb0 = sid->sb, sp0 = sid->sp;
 
     int rv = flush_stream(sid, iov, 1, 0);
     ASSERT(rv == (int)sizeof(buf), "SRT flush_stream should return sent bytes");
     ASSERT(mock_srt_calls > 1, "expected chunked srt_send calls");
-    ASSERT(bw == bw0 + (int64_t)sizeof(buf), "bw not updated for SRT send");
-    ASSERT(writes == w0 + 1, "writes not updated for SRT send");
+    ASSERT(counters.sent_bytes.load() ==
+               bw0 + static_cast<std::int64_t>(sizeof(buf)),
+           "bw not updated for SRT send");
+    ASSERT(counters.write_calls.load() == w0 + 1,
+           "writes not updated for SRT send");
     ASSERT(sid->sb == sb0 + sizeof(buf), "stream sb not updated");
     ASSERT(sid->sp == sp0 + 1, "stream sp not updated");
 
     mock_srt_fail = 1;
-    int64_t bw1 = bw;
-    uint32_t fw1 = failed_writes;
+    const auto bw1 = counters.sent_bytes.load();
+    const auto fw1 = counters.failed_write_calls.load();
     sid->timeout = 0;
     rv = flush_stream(sid, iov, 1, 0);
     ASSERT(sid->timeout == 1, "timeout not set on SRT send failure");
-    ASSERT(failed_writes == fw1 + 1,
+    ASSERT(counters.failed_write_calls.load() == fw1 + 1,
            "failed_writes not updated on SRT failure");
-    ASSERT(bw == bw1, "bw should not change on failed SRT send");
+    ASSERT(counters.sent_bytes.load() == bw1,
+           "bw should not change on failed SRT send");
     mock_srt_fail = 0;
     return 0;
 }
@@ -865,6 +869,8 @@ int test_streams_full() {
     get_sid(ids[0])->rtime = 1;
     close_stream(ids[0]);
     ASSERT(!streams_full(), "streams should not be full after close");
+    ASSERT(status_record("streams", ids[0]).is_null(),
+           "closed stream still visible");
 
     // The freed slot is the only one: a new stream must not inherit its state
     int id = streams_add();

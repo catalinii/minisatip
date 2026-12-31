@@ -4,6 +4,7 @@
 #include "dvb.h"
 #include "socketworks.h"
 #include <atomic>
+#include <cstdint>
 #include <string>
 #include <sys/socket.h>
 
@@ -94,6 +95,7 @@ int fix_master_sid(int a_id);
 int rtcp_confirm(sockets *s);
 char *get_stream_rhost(int s_id, char *dest, int ld);
 int get_stream_rport(int s_id);
+std::string get_stream_pids(int id, const streams &stream);
 int get_streams_for_adapter(int aid);
 int find_session_id(int id);
 int calculate_bw(sockets *s);
@@ -115,8 +117,29 @@ static inline streams *get_sid_nw(int i) {
     return (sid && sid->enabled) ? sid : NULL;
 }
 
-extern int64_t c_tbw, c_bw, c_bw_dmx;
-extern uint32_t c_reads, c_writes, c_failed_writes;
-extern int64_t c_ns_read, c_tt;
+struct Counters {
+    // Raw counts used to calculate bandwidth.
+    std::atomic<std::int64_t> sent_bytes{}, dmx_bytes{}, total_bytes{};
+    std::atomic<std::int64_t> buffered_bytes{}, dropped_bytes{}, read_time_us{};
+    std::atomic<std::uint32_t> read_calls{}, write_calls{},
+        failed_write_calls{};
+
+    // Values reported by /bandwidth.json.
+    std::atomic<std::int64_t> bw{}, dmx{}, tbw{}, ns_read{}, tt{}, buffered{},
+        dropped{};
+    std::atomic<std::uint32_t> reads{}, writes{}, fwrites{};
+
+  private:
+    friend int calculate_bw(sockets *s);
+    friend std::string get_json_bandwidth();
+
+    void publish_interval(std::int64_t now);
+
+    std::int64_t last_update{};
+    // An odd version marks a publication in progress.
+    std::atomic<std::uint32_t> published_version{};
+};
+
+extern Counters bandwidth_counters;
 
 #endif

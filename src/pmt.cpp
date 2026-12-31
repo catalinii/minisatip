@@ -20,8 +20,6 @@
 
 #include "pmt.h"
 #include "adapter.h"
-#include "api/symbols.h"
-#include "api/variables.h"
 #include "dvb.h"
 #include "dvbapi.h"
 #include "minisatip.h"
@@ -2926,46 +2924,6 @@ int pmt_add_ca_descriptor(SPMT *pmt, uint8_t *buf, int buf_len,
     return len;
 }
 
-char *get_channel_for_adapter(int aid, char *dest, int max_size) {
-    int i, pos = 0;
-    adapter *ad;
-    dest[0] = 0;
-    ad = get_adapter_nw(aid);
-    if (!ad)
-        return dest;
-
-    for (i = 0; i < ad->active_pmts; i++) {
-        int p = ad->active_pmt[i];
-        SPMT *pmt = get_pmt(p);
-        if (pmt && pmt->state == PMT_RUNNING && pmt->name[0])
-            strlcatf(dest, max_size, pos, "%s,", pmt->name);
-    }
-
-    if (pos > 0)
-        dest[pos - 1] = 0;
-    return dest;
-}
-
-char *get_pmt_for_adapter(int aid, char *dest, int max_size) {
-    int i, pos = 0;
-    adapter *ad;
-    dest[0] = 0;
-    ad = get_adapter_nw(aid);
-    if (!ad)
-        return dest;
-
-    for (i = 0; i < ad->active_pmts; i++) {
-        int p = ad->active_pmt[i];
-        SPMT *pmt = get_pmt(p);
-        if (pmt && pmt->state == PMT_RUNNING)
-            strlcatf(dest, max_size, pos, "%d,", pmt->pid);
-    }
-
-    if (pos > 0)
-        dest[pos - 1] = 0;
-    return dest;
-}
-
 int pmt_init() {
     init_algo();
 #ifndef DISABLE_TABLES
@@ -2973,9 +2931,3 @@ int pmt_init() {
 #endif
     return 0;
 }
-
-_symbols pmt_sym[] = {{"ad_channel", VAR_FUNCTION_STRING,
-                       (void *)&get_channel_for_adapter, 0, MAX_ADAPTERS, 0},
-                      {"ad_pmt", VAR_FUNCTION_STRING,
-                       (void *)&get_pmt_for_adapter, 0, MAX_STREAMS, 0},
-                      {NULL, 0, NULL, 0, 0, 0}};

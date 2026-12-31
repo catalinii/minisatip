@@ -7,6 +7,12 @@ Older toolchains such as GCC 8.x fail on `<ranges>` (C++20). The optional
 stacktrace support (`-DCXX23`, on by default when `libstdc++exp` is found)
 needs GCC 12.1+; disable it with `-DCXX23=OFF`.
 
+CMake downloads the header-only nlohmann/json v3.12.0 archive during the
+first configuration and verifies its SHA-256 checksum.
+
+For offline builds, unpack the release archive and pass
+`-DFETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON=/path/to/unpacked/json` to CMake.
+
 ```bash
 mkdir build
 cd build
@@ -39,6 +45,25 @@ cp build/minisatip /workspace/minisatip.mips
 cd /workspace/
 rm -rf minisatip
 ```
+
+## Status API
+
+`GET /state.json` returns `server` and `tuners` objects, plus arrays of
+`adapters` and `streams`. The `keys` and `ca_devices` arrays are empty when
+those features are unavailable.
+
+Each array contains objects with an explicit `id`. The stream and key
+arrays include only enabled entries. Adapter and CA records can also
+describe disabled devices. Use IDs and `stream.adapter` to associate
+records. This replaces the previous parallel arrays such as `ad_freq`
+and `st_adapter`. Deploy the updated `status.html` and `satfinder.html`
+together with the binary.
+
+[src/api/state_json.cpp](src/api/state_json.cpp) maps the public fields
+from the live structs directly to JSON and computes the values used by the
+pages. Custom HTML pages can read `/state.json` in JavaScript.
+The server serves HTML as static files and still substitutes the fields used
+by the bundled SAT>IP XML template.
 
 ## Contributing
 

@@ -247,6 +247,7 @@ struct struct_adapter {
 extern std::array<adapter *, MAX_ADAPTERS> a;
 extern int fe_map[2 * MAX_ADAPTERS];
 extern int a_count;
+extern int tuner_s2, tuner_t, tuner_c, tuner_t2, tuner_c2, tuner_at, tuner_ac;
 extern char absolute_switch;
 extern char do_dump_pids;
 
@@ -277,7 +278,6 @@ int tune(int aid, int sid);
 void post_tune(adapter *ad);
 SPid *find_pid(int aid, int p);
 adapter *get_adapter1(int aid, const char *file, int line);
-inline adapter *get_configured_adapter_nw(int aid);
 char *describe_adapter(int sid, int aid, char *dad, size_t ld);
 void dump_pids(int aid);
 void sort_pids(int aid);
@@ -297,7 +297,7 @@ int get_lnb_int_freq(transponder *tp, diseqc *diseqc_param);
 int delsys_match(adapter *ad, int del_sys);
 int get_enabled_pids(adapter *ad, int *pids, int lpids);
 int get_all_pids(adapter *ad, int *pids, int lpids);
-char *get_adapter_pids(int aid, char *dest, int max_size);
+std::string get_adapter_pids(const adapter &ad);
 int adapter_timeout(sockets *s);
 void adapter_set_dvr(adapter *ad);
 char is_adapter_disabled(int i);

@@ -366,7 +366,7 @@
 		}
 
 		function formatPids(pids_str) {
-			if (pids_str === "none") {
+			if (!pids_str || pids_str === "none") {
 				return null;
 			} else if (pids_str === "all") {
 				return "all";
@@ -384,10 +384,9 @@
 			if (!state)
 				return '';
 
-			var myTable = '';
-			var max_adapters = state['ad_enabled'].length;
-			var max_streams = state['st_enabled'].length;
-			var max_keys = 'key_enabled' in state ? state['key_enabled'].length : 0;
+			const previousAdapters = new Map(oldstate.adapters.map(adapter => [adapter.id, adapter]));
+			const caByAdapter = new Map(state.ca_devices.map(device => [device.id, device]));
+			const server = state.server;
 
 			var myTable = "<table id='myTable' class='display cell-border compact' cellspacing='0' width='100%'>";
 			myTable += "<thead><tr><th style='width:15px;max-width:20px'>Tun.</th>";
@@ -401,11 +400,13 @@
 			myTable += "<th style='width:100px;max-width:130px' class='dt-left'>Cryptinfo</th>";
 			myTable += "</tr></thead><tbody>";
 
-			for (var i = 0; i < max_adapters; i++) {
-				if (state['ad_type'][i] == 0)
+			for (const adapter of state.adapters) {
+				const i = adapter.id;
+				const previous = previousAdapters.get(i) ?? adapter;
+				if (adapter.type == 0)
 					continue;
 
-				if (state['ad_enabled'][i] == 1)
+				if (adapter.enabled == 1)
 					myTable += "<tr valign='top'>";
 				else
 					myTable += "<tr style='opacity: 0.5;'>";
@@ -414,45 +415,45 @@
 				myTable += "<td class='dt-right'>" + i + "</td>";
 
 				// STATUS
-				var ad_enabled = state['ad_enabled'][i];
-				var ad_disabled = state['ad_disabled'][i];
-				var ad_type = state['ad_type'][i];
-				var ad_allsys = state['ad_allsys'][i];
-				var ad_sys = state['ad_sys'][i];
+				var ad_enabled = adapter.enabled;
+				var ad_disabled = adapter.disabled;
+				var ad_type = adapter.type;
+				var ad_allsys = adapter.allsys;
+				var ad_sys = adapter.sys;
 
 				if (ad_enabled)
 					myTable += "<td class='dt-right enabled'>" + getAdapterIcon(ad_type, ad_allsys, ad_sys, sys) + "<br />";
 				else
-					myTable += "<td class='dt-right disabled'>" + state['ad_allsys'][i] + "<br />";
+					myTable += "<td class='dt-right disabled'>" + adapter.allsys + "<br />";
 
 				// Adapter name
-				if (state['ad_adapter_names'][i] !== "") {
-					myTable += "<small>(" + state['ad_adapter_names'][i] + ")</small>";
+				if (adapter.name !== "") {
+					myTable += "<small>(" + adapter.name + ")</small>";
 				}
 
 				myTable += "</td>";
 
 				// POSITION
 				if ((ad_sys == 5 || ad_sys == 6) && ad_enabled)
-					myTable += "<td class='dt-right'>" + state['ad_pos'][i] + "</td>";
+					myTable += "<td class='dt-right'>" + adapter.pos + "</td>";
 				else
 					myTable += "<td class='dt-right'></td>";
 
 				// FREQUENCY
 				if (ad_enabled && ad_type < 4)
-					myTable += "<td class='dt-right'>" + state['ad_freq'][i] + " " + pol[state['ad_pol'][i]] + "</td>";
+					myTable += "<td class='dt-right'>" + adapter.freq + " " + pol[adapter.pol] + "</td>";
 				else
 					myTable += "<td class='dt-right'></td>";
 
 				if (ad_enabled && ad_type < 4 && (ad_sys == 0 || ad_sys == 1 || ad_sys == 2 || ad_sys == 5 || ad_sys == 6 || ad_sys == 18 || ad_sys == 19))
-					myTable += "<td class='dt-right'>" + state['ad_sr'][i] + "</td>";
+					myTable += "<td class='dt-right'>" + adapter.sr + "</td>";
 				else if (ad_enabled && ad_type < 4)
-					myTable += "<td class='dt-right'>" + state['ad_bw'][i] / 1000 + "MHZ</td>";
+					myTable += "<td class='dt-right'>" + adapter.bw / 1000 + "MHZ</td>";
 				else
 					myTable += "<td class='dt-right'></td>";
 
 				// MTYPE
-				myTable += "<td class='dt-right'>" + mtype[state['ad_mtype'][i]].toUpperCase() + " </td>";
+				myTable += "<td class='dt-right'>" + mtype[adapter.mtype].toUpperCase() + " </td>";
 
 				// SIGNAL
 				var signal = "";
@@ -464,7 +465,7 @@
 				} else if (ad_type == 4) {
 					// It doesn't make sense to display signal strength for CI adapters
 				} else {
-					var sig = parseInt(state['ad_strength'][i] / 2.55);
+					var sig = parseInt(adapter.strength / 2.55);
 
 					//STR progressbar color scaling
 					var str_color;
@@ -477,11 +478,11 @@
 					signal = "<div class='level'>STR <progress class='pstr " + str_color + "' value='" + sig + "' max='100' />" + sig + "%</div><br />";
 
 					if (ad_type == 1 || ad_type == 3)
-						var snr = parseInt(state['ad_snr'][i] / 2.55);
+						var snr = parseInt(adapter.snr / 2.55);
 					else
-						var snr = parseInt(state['ad_snr'][i] / 0.15);
+						var snr = parseInt(adapter.snr / 0.15);
 
-					var snrdb = parseInt(state['ad_db'][i]);
+					var snrdb = parseInt(adapter.db);
 
 					//SNR progressbar color scaling
 					var snr_color;
@@ -498,13 +499,13 @@
 						signal += "<div class='level'><div class='db'>" + snrdb + "dB</div>SNR <progress class='psnr " + snr_color + "' value='" + snr + "' max='100' />" + snr + "%</div><br />";
 					}
 
-					var ber = state['ad_ber'][i];
-					var berpre = oldstate['ad_ber'][i];
+					var ber = adapter.ber;
+					var berpre = previous.ber;
 					berpre = (ber - berpre < 0) ? ber : ber - berpre;
 					if (ber > 0)
 						signal += "<div class='level'>BER <progress class='pber progress-1' value='" + berpre + "' max='100' />" + ber + "</div><br />";
-					var ccerr = state['ad_ccerr'][i];
-					var ccerrpre = oldstate['ad_ccerr'][i];
+					var ccerr = adapter.ccerr;
+					var ccerrpre = previous.ccerr;
 					ccerrpre = (ccerr - ccerrpre < 0) ? ccerr : ccerr - ccerrpre;
 					if (ccerr > 0)
 						signal += "<div class='level'>CC <progress class='pcc progress-1' value='" + ccerrpre + "' max='100' />" + ccerr + "</div><br />";
@@ -513,123 +514,123 @@
 
 				// STREAMS
 				myTable += "<td class='dt-left'>";
-				if (state['has_pmt']) {
-					if (state['ad_channel'][i]) {
-						myTable += "<b>" + formatCommaSeparated(state['ad_channel'][i]) + "</b><br>";
+				if (server.has_pmt) {
+					if (adapter.channel) {
+						myTable += "<b>" + formatCommaSeparated(adapter.channel) + "</b><br>";
 					}
 
-					var st_pmt = state['ad_pmt'][i];
+					var st_pmt = adapter.pmt;
 					if (st_pmt != "")
 						myTable += "<small>PMT: " + formatCommaSeparated(st_pmt) + "</small><br />";
 				}
 
 				// Full adapter pid list: requested pids plus the filter pids
 				// (ECM/EMM/PMT/CAT) used internally, e.g. for decryption
-				const ad_pids_str = formatPids(state['ad_pids'][i]);
+				const ad_pids_str = formatPids(adapter.pids);
 				if (ad_pids_str !== null) {
 					myTable += "<small>Pids: " + ad_pids_str + "</small><br />";
 				}
 
 				if (ad_type != 4) {
-					for (var j = 0; j < max_streams; j++) {
-						if (state['st_enabled'][j] == 1 && state['st_adapter'][j] == i) {
-							var st_rh = state['st_rhost'][j] + ":" + state['st_rport'][j] + " (" + state['st_proto'][j] + ")";
-							if (state['ad_master'][i] == j)
-								st_rh = "<b>" + st_rh + "</b>";
-							if (state['st_play'][j] == 0)
-								st_rh = "<i>" + st_rh + "</i>";
-							myTable += "<hr>" + st_rh + "<br />";
-							if (state['st_useragent'][j] != "")
-								myTable += "<small>Client: " + state['st_useragent'][j] + "</small><br />";
+					for (const stream of state.streams) {
+						if (stream.enabled != 1 || stream.adapter != i)
+						continue;
+						const j = stream.id;
+						var st_rh = stream.rhost + ":" + stream.rport + " (" + stream.proto + ")";
+						if (adapter.master == j)
+							st_rh = "<b>" + st_rh + "</b>";
+						if (stream.play == 0)
+							st_rh = "<i>" + st_rh + "</i>";
+						myTable += "<hr>" + st_rh + "<br />";
+						if (stream.useragent != "")
+							myTable += "<small>Client: " + stream.useragent + "</small><br />";
+						const st_p = stream.pids;
+						const pids_str = formatPids(st_p);
+						if (pids_str !== null) {
+							const displayed = stream.play == 0 ? "<i>" + pids_str + "</i>" : pids_str;
+							myTable += "<small>Pids: " + displayed + "</small><br />";
 						}
-						if (state['st_enabled'][j] == 1 && state['st_adapter'][j] == i) {
-							var st_p = state['st_pids'][j];
-							if (state['ad_master'][i] == j)
-								st_p = "" + st_p + "";
-							if (state['st_play'][j] == 0)
-								st_p = "<i>" + st_p + "</i>";
 
-							const pids_str = formatPids(st_p)
-							if (pids_str !== null) {
-								myTable += "<small>Pids: " + formatPids(st_p) + "</small><br />";
+						// Create VLC stream URL
+						// Example: rtsp://@satip/?src=1&freq=12382&pol=H&msys=DVBS2&sr=27500&pids=0,5375,5378,116,5375,32
+						var hostArray = window.location.host.split(':');
+						let params = ""
+						switch (ad_sys) {
+							// DVB-C
+							case 1: params += "&sr=" + adapter.sr
+								break
+							// DVB-T
+							case 3: params += "&bw=" + adapter.bw + "&gi=" + adapter.gi
+								break
+							// DVB-S2 Multi-stream
+							case 6: if (adapter.plp > 0) {
+								params += "&isi=" + adapter.plp + "&plsc=" + adapter.plsc + "&plsm=gold"
 							}
-
-							// Create VLC stream URL
-							// Example: rtsp://@satip/?src=1&freq=12382&pol=H&msys=DVBS2&sr=27500&pids=0,5375,5378,116,5375,32
-							var hostArray = window.location.host.split(':');
-							params = ""
-							switch (ad_sys) {
-								// DVB-C
-								case 1: params += "&sr=" + state['ad_sr'][i]
-									break
-								// DVB-T
-								case 3: params += "&bw=" + state['ad_bw'][i] + "&gi=" + state['ad_gi'][i]
-									break
-								// DVB-S2 Multi-stream
-								case 6: if (state['ad_plp'][i] > 0) {
-									params += "&isi=" + state['ad_plp'][i] + "&plsc=" + state['ad_plsc'][i] + "&plsm=gold"
-								}
-								// DVB-S/DVB-S2
-								case 5: {
-									params += "&src=" + state['ad_pos'][i] + "&sr=" + state['ad_sr'][i] + "&pol=" + pol[state['ad_pol'][i]].replace('(', '').replace(')', '')
-									break
-								}
-								// DVB-C2
-								case 19: {
-									params += "&plp=" + state['ad_plp'][i] + "&c2tft=" + pol[state['ad_c2tft'][i]] + "&ds=" + pol[state['ad_ds'][i]] + "&sr=" + state['ad_sr'][i]
-									break;
-								}
-								// DVB-T2
-								case 16: {
-									params += "&plp=" + state['ad_plp'][i] + "&t2id=" + pol[state['ad_t2id'][i]] + "&t2id=" + pol[state['ad_sm'][i]]
-									break;
-								}
+							// DVB-S/DVB-S2
+							case 5: {
+								params += "&src=" + adapter.pos + "&sr=" + adapter.sr + "&pol=" + pol[adapter.pol].replace('(', '').replace(')', '')
+								break
 							}
-
-							var fe = ""
-							if (state['ad_fe'][i] != 0) {
-								fe = "&fe=" + state['ad_fe'][i]
+							// DVB-C2
+							case 19: {
+								params += "&c2tft=" + adapter.c2tft + "&sr=" + adapter.sr;
+								if (adapter.stream >= 0)
+									params += "&plp=" + adapter.stream;
+								if (adapter.plp >= 0)
+									params += "&ds=" + adapter.plp;
+								break;
 							}
-							myTable += "<small><a href=" + '"' + "rtsp://@" + state['rtsp_host'] + "/?freq=" + state['ad_freq'][i] + fe + params
-								+ "&msys=" + sys[state['ad_sys'][i]].toUpperCase() + "&mtype=" + mtype[state['ad_mtype'][i]] + "&pids=" + st_p + '"' + ">RTSP Link</a></small><br />";
-							myTable += "<small><a href=" + '"' + "http://" + hostArray[0] + ":" + hostArray[1] + "/?freq=" + state['ad_freq'][i] + fe + params
-								+ "&msys=" + sys[state['ad_sys'][i]].toUpperCase() + "&mtype=" + mtype[state['ad_mtype'][i]] + "&pids=" + st_p + '"' + ">HTTP Link</a></small><br />";
-
-							if (state['st_overflow'][j] > 0)
-								myTable += "<small>Dropped: " + (state['st_overflow'][j] / 1048576.0).toFixed(2) + " MB</small><br />";
-							if (state['st_buffered'][j] > 0)
-								myTable += "<small>Buffered: " + (state['st_buffered'][j] / 1048576.0).toFixed(2) + " MB</small><br />";
+							// DVB-T2
+							case 16: {
+								params += "&plp=" + adapter.plp + "&t2id=" + pol[adapter.t2id] + "&t2id=" + pol[adapter.sm]
+								break;
+							}
 						}
+
+						var fe = ""
+						if (adapter.fe != 0) {
+							fe = "&fe=" + adapter.fe
+						}
+						myTable += "<small><a href=" + '"' + "rtsp://@" + server.rtsp_host + "/?freq=" + adapter.freq + fe + params
+							+ "&msys=" + sys[adapter.sys].toUpperCase() + "&mtype=" + mtype[adapter.mtype] + "&pids=" + st_p + '"' + ">RTSP Link</a></small><br />";
+						myTable += "<small><a href=" + '"' + "http://" + hostArray[0] + ":" + hostArray[1] + "/?freq=" + adapter.freq + fe + params
+							+ "&msys=" + sys[adapter.sys].toUpperCase() + "&mtype=" + mtype[adapter.mtype] + "&pids=" + st_p + '"' + ">HTTP Link</a></small><br />";
+
+						if (stream.overflow > 0)
+							myTable += "<small>Dropped: " + (stream.overflow / 1048576.0).toFixed(2) + " MB</small><br />";
+						if (stream.buffered > 0)
+							myTable += "<small>Buffered: " + (stream.buffered / 1048576.0).toFixed(2) + " MB</small><br />";
 					}
 				}
 				myTable += "</td>";
 
 				// CRYPT
 				myTable += "<td class=''><small>";
-				for (var j = 0; j < max_keys; j++) {
-					if (state['key_enabled'][j] == 1 && state['key_adapter'][j] == i) {
-						myTable += "CHANNEL: " + state['key_channel'][j] + "<br />";
-						myTable += "SYSTEM: " + state['key_cardsystem'][j] + "<br />";
-						if (state['key_caid'] && state['key_caid'][j])
-							myTable += "CAID: " + state['key_caid'][j].toString(16).toUpperCase().padStart(4, '0') + " (ECM pid " + state['key_info_pid'][j] + ")<br />";
-						myTable += "PMT: " + state['key_pmt'][j] + "<br />";
-						if (state['key_ecmpids'] && state['key_ecmpids'][j])
-							myTable += "ECM: " + formatPids(state['key_ecmpids'][j]) + "<br />";
-						myTable += "ECMTIME: " + state['key_ecmtime'][j] + "<br />";
-						myTable += "READER: " + state['key_reader'][j] + "<br />";
-						myTable += "IP: " + state['key_from'][j] + " (" + state['key_protocol'][j] + ")<br /><br />";
+				for (const key of state.keys) {
+					if (key.enabled == 1 && key.adapter == i) {
+						myTable += "CHANNEL: " + key.channel + "<br />";
+						myTable += "SYSTEM: " + key.cardsystem + "<br />";
+						if (key.caid)
+							myTable += "CAID: " + key.caid.toString(16).toUpperCase().padStart(4, '0') + " (ECM pid " + key.info_pid + ")<br />";
+						myTable += "PMT: " + key.pmt + "<br />";
+						if (key.ecmpids)
+							myTable += "ECM: " + formatPids(key.ecmpids) + "<br />";
+						myTable += "ECMTIME: " + key.ecmtime + "<br />";
+						myTable += "READER: " + key.reader + "<br />";
+						myTable += "IP: " + key.from + " (" + key.protocol + ")<br /><br />";
 					}
 				}
 
-				// CA support is optional so the keys may not be present in the state
-				if (state['ca_enabled'] !== undefined && state['ca_enabled'][i] == 1) {
-					myTable += '<b>CAM:</b> ' + state['ca_ci_name'][i] + '<br />';
-					myTable += '<b>State:</b> ' + getCaState(state['ca_state'][i]) + '<br />';
-					myTable += '<b>Supported CAIDs:</b> ' + state['ca_caids'][i] + '<br />';
+				// The CA list is empty when support is unavailable.
+				const ca = caByAdapter.get(i);
+				if (ca?.enabled == 1) {
+					myTable += '<b>CAM:</b> ' + ca.ci_name + '<br />';
+					myTable += '<b>State:</b> ' + getCaState(ca.state) + '<br />';
+					myTable += '<b>Supported CAIDs:</b> ' + ca.caids + '<br />';
 				}
 
-				var decerr = state['ad_decerr'][i];
-				var decerrpre = oldstate['ad_decerr'][i];
+				var decerr = adapter.decerr;
+				var decerrpre = previous.decerr;
 				decerrpre = (decerr - decerrpre < 0) ? decerr : decerr - decerrpre;
 				if (decerr > 0)
 					myTable += "DEC-ERRORS: " + decerr + " (" + decerrpre + ")<br />";
@@ -640,11 +641,11 @@
 
 			// SYSTEM STATUS
 			myTable += "<div align='center'><ul class='version'>"
-			myTable += "<li><B>Minisatip Version:</B> " + state['version'] + "  --  <B>Build date/time:</B> " + state['datetime_compile'] + "</li>"
-			myTable += "<li><B>Current Time:</B> " + state['datetime_current'] + " -- <B>Start Time:</B> " + state['datetime_start'] + " -- <B>Running Time:</B> " + state['time_running'] + "</span></li>"
-			myTable += "<li><B>RTSP address:</B> " + state['rtsp_host'] + " -- <B>UUID:</B> " + state['uuid'] + " -- <B>BOOTID:</B> " + state['bootid'] + " -- <B>DEVICE-ID:</B> " + state['deviceid'] + "</li>"
-			myTable += "<li><B>Service Name:</B> " + state['name_app'] + " -- <B>Process ID:</B> " + state['run_pid'] + " -- <B>Run as ID:</B> " + state['run_user'] + "</span></li>"
-			myTable += "<li><b>Command line:</b> " + state['command_line'] + "</li>"
+			myTable += "<li><B>Minisatip Version:</B> " + server.version + "  --  <B>Build date/time:</B> " + server.datetime_compile + "</li>"
+			myTable += "<li><B>Current Time:</B> " + server.datetime_current + " -- <B>Start Time:</B> " + server.datetime_start + " -- <B>Running Time:</B> " + server.time_running + "</span></li>"
+			myTable += "<li><B>RTSP address:</B> " + server.rtsp_host + " -- <B>UUID:</B> " + server.uuid + " -- <B>BOOTID:</B> " + server.bootid + " -- <B>DEVICE-ID:</B> " + server.deviceid + "</li>"
+			myTable += "<li><B>Service Name:</B> " + server.name_app + " -- <B>Process ID:</B> " + server.run_pid + " -- <B>Run as ID:</B> " + server.run_user + "</span></li>"
+			myTable += "<li><b>Command line:</b> " + server.command_line + "</li>"
 			myTable += "<p style='text-align:center'><a href='satfinder.html'>Show satfinder page</a></p>";
 			myTable += "</ul></div>"
 
@@ -678,10 +679,10 @@
 
 		function renewTable(data) {
 			if (oldData == null)
-				oldData = Object.assign({}, data);
+				oldData = data;
 			if (table)
 				table.destroy();
-			document.title = "Minisatip/" + data['version'] + " on " + data['http_host'];
+			document.title = "Minisatip/" + data.server.version + " on " + data.server.http_host;
 			$('#table').html(getTable(data, oldData));
 			table = $('#myTable').DataTable({
 				"paging": false,
@@ -704,7 +705,7 @@
 					"emptyTable": "No tuner found/active"
 				}
 			});
-			oldData = Object.assign({}, data);
+			oldData = data;
 		}
 
 		function getData() {

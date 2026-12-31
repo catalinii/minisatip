@@ -114,6 +114,10 @@ that the change introduced the problem.
 
 ### Input and protocol state
 
+- Join sparse status records and previous samples by slot ID. Test slots
+  appearing and disappearing between polls.
+- Expand tokens once over the original template. Test replacement text
+  that contains another token.
 - Validate wire lengths before pointer arithmetic. Count the full header
   against capacity and distinguish missing bytes from a frame that cannot fit.
 - Bound nested descriptor loops by their enclosing section, excluding
@@ -192,6 +196,8 @@ that the change introduced the problem.
   revalidate the object and its identity before acting on a reused ID.
 - Read shared state under the writer's synchronization, including in
   logging and status paths. Snapshot related fields together.
+- Drain atomic counters with exchange so concurrent increments survive
+  sampling. A separate read and reset can lose increments.
 - When a change adds locking around shared state, check every reader
   of that state for unlocked reads of the same class. Snapshot
   discipline is hygiene, not safety, where a bounds check already
@@ -202,6 +208,13 @@ that the change introduced the problem.
 - Check the lifetime of borrowed data and pooled objects across reuse.
   Value-initialize temporaries with owning destructors. Restore test
   globals before stack objects go out of scope.
+- Check liveness before exporting pooled records. Test the interval
+  between closing a slot and reusing it.
+
+### Build dependencies
+
+- Keep shared third-party headers on a dedicated include path. Check that
+  cross-compilers cannot search the build host's system headers.
 
 ## Convergence
 

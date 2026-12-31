@@ -28,13 +28,12 @@
 #include <sys/types.h>
 #include <time.h>
 #include <unistd.h>
+#include <utility>
 // #include <linux/ioctl.h>
 
 #include <sys/ioctl.h>
 
 #include "adapter.h"
-#include "api/symbols.h"
-#include "api/variables.h"
 #include "dvb.h"
 #include "dvbapi.h"
 #include "pmt.h"
@@ -1504,12 +1503,6 @@ adapter *get_adapter1(int aid, const char *file, int line) {
     return ad;
 }
 
-inline adapter *get_configured_adapter_nw(int aid) {
-    if (aid < 0 || aid >= MAX_ADAPTERS || disabled[aid])
-        return NULL;
-    return get_adapter_slot(aid);
-}
-
 char *itoa_positive(char *dest, int val) {
     dest[0] = 0;
     if (val >= 0)
@@ -1517,7 +1510,6 @@ char *itoa_positive(char *dest, int val) {
     return dest;
 }
 
-char *get_stream_pids(int s_id, char *dest, int max_size);
 char *describe_adapter(int sid, int aid, char *dad, size_t ld) {
     int use_ad, len;
     transponder *t;
@@ -1619,8 +1611,8 @@ char *describe_adapter(int sid, int aid, char *dad, size_t ld) {
     if (len >= static_cast<int>(ld)) // truncated, no room for the pids
         return dad;
     if (use_ad) {
-        if (!*get_stream_pids(sid, dad + len, static_cast<int>(ld) - len))
-            strlcatf(dad, ld, len, "%s", "none");
+        const auto pids = ss ? get_stream_pids(sid, *ss) : std::string{};
+        strlcatf(dad, ld, len, "%s", pids.empty() ? "none" : pids.c_str());
     }
 
     if (!use_ad) {
@@ -2342,249 +2334,24 @@ int signal_thread(sockets *s __attribute__((unused))) {
     return 0;
 }
 
-char *get_adapter_pids(int aid, char *dest, int max_size) {
-    int len = 0;
-    int i;
-    adapter *ad = get_adapter_nw(aid);
-    dest[0] = 0;
+std::string get_adapter_pids(const adapter &ad) {
+    if (!ad.enabled)
+        return {};
 
-    if (!ad)
-        return dest;
+    std::string result;
+    for (const auto &entry : ad.pids) {
+        if (entry.flags != PID_STATE_ACTIVE && entry.flags != PID_STATE_NEW)
+            continue;
 
-    for (i = 0; i < MAX_PIDS; i++)
-        if (ad->pids[i].flags == PID_STATE_ACTIVE ||
-            ad->pids[i].flags == PID_STATE_NEW) {
-            int pid = ad->pids[i].pid;
-            if (pid == 8192) {
-                strlcatf(dest, max_size, len, "all,");
-                break;
-            } else
-                strlcatf(dest, max_size, len, "%d,", pid);
+        if (!result.empty())
+            result += ',';
+        if (entry.pid == 8192) {
+            result += "all";
+            break;
         }
-    if (len > 0)
-        dest[len - 1] = 0;
-    else
-        strlcatf(dest, max_size, len, "none");
-
-    return dest;
-}
-
-char *get_all_delsys(int aid, char *dest, int max_size) {
-    int i, len;
-    adapter *ad = get_adapter_nw(aid);
-    dest[0] = 0;
-    len = 0;
-    if (!ad)
-        return dest;
-
-    for (i = 0; i < MAX_DELSYS; i++)
-        if (ad->sys[i] > 0)
-            strlcatf(dest, max_size, len, "%s,",
-                     fe_delsys_map.reverse_lookup(ad->sys[i]).data());
-
-    if (len > 0)
-        dest[len - 1] = 0;
-
-    return dest;
-}
-
-char *get_adapter_name(int aid, char *dest, int max_size) {
-    adapter *ad = get_configured_adapter_nw(aid);
-    dest[0] = 0;
-    if (!ad)
-        return dest;
-
-    _strncpy(dest, ad->adapter_name.c_str(),
-             std::min(max_size, (int)ad->adapter_name.length() + 1));
-
-    return dest;
-}
-
-int get_adapter_ccerrs(int aid) {
-    adapter *ad = get_adapter_nw(aid);
-    if (!ad)
-        return 0;
-
-    int cc = 0;
-    for (const auto &p : ad->pids)
-        if (p.flags == PID_STATE_ACTIVE)
-            cc += p.cc_err;
-    return cc;
-}
-
-int get_adapter_ccerrs2(int aid) {
-    adapter *ad = get_adapter_nw(aid);
-    if (!ad)
-        return 0;
-
-    int cc = 0;
-    for (const auto &p : ad->pids)
-        if (p.flags == PID_STATE_ACTIVE)
-            cc += p.cc_err2;
-    return cc;
-}
-
-int get_adapter_decerrs(int aid) {
-    adapter *ad = get_adapter_nw(aid);
-    if (!ad)
-        return 0;
-
-    int dec = 0;
-    for (const auto &p : ad->pids)
-        if (p.flags == PID_STATE_ACTIVE)
-            dec += p.dec_err;
-    return dec;
-}
-
-int get_adapter_fe(int aid) {
-    int fe;
-    int i;
-    adapter *ad = get_adapter_nw(aid);
-    if (!ad)
-        return 0;
-    fe = ad->tp.fe.value_or(0);
-    if (fe == 0)
-        return 0;
-
-    for (i = 0; i < std::ssize(fe_map); i++)
-        if (fe_map[i] == fe - 1)
-            return i + 1;
-    return -1;
-}
-
-#define ADAPTER_TP_GETTER(name, field, default_val)                            \
-    int get_adapter_##name(int aid) {                                          \
-        adapter *ad = get_adapter_nw(aid);                                     \
-        return ad ? ad->tp.field.value_or(default_val) : default_val;          \
+        result += std::to_string(entry.pid);
     }
-
-ADAPTER_TP_GETTER(diseqc, diseqc, 0)
-ADAPTER_TP_GETTER(freq, freq, 0)
-ADAPTER_TP_GETTER(pol, pol, 0)
-ADAPTER_TP_GETTER(sr, sr, 0)
-ADAPTER_TP_GETTER(bw, bw, 8000000)
-ADAPTER_TP_GETTER(plp_isi, plp_isi, -1)
-ADAPTER_TP_GETTER(sys, sys, SYS_UNDEFINED)
-ADAPTER_TP_GETTER(mtype, mtype, QAM_AUTO)
-ADAPTER_TP_GETTER(t2id, t2id, 0)
-ADAPTER_TP_GETTER(c2tft, c2tft, 0)
-ADAPTER_TP_GETTER(ds, ds, -1)
-ADAPTER_TP_GETTER(pls_code, pls_code, -1)
-ADAPTER_TP_GETTER(sm, sm, 0)
-ADAPTER_TP_GETTER(gi, gi, GUARD_INTERVAL_AUTO)
-
-// Slot readers for the status API; a null slot reads as zero.
-// Unlike get_adapter_nw, present-but-disabled adapters still read.
-int get_adapter_enabled(int aid) {
-    adapter *ad = get_adapter_slot(aid);
-    return ad ? ad->enabled.load() : 0;
+    if (result.empty())
+        return "none";
+    return result;
 }
-int get_adapter_type(int aid) {
-    adapter *ad = get_adapter_slot(aid);
-    return ad ? ad->type : 0;
-}
-int get_adapter_strength(int aid) {
-    adapter *ad = get_adapter_slot(aid);
-    return ad ? ad->strength : 0;
-}
-int get_adapter_snr(int aid) {
-    adapter *ad = get_adapter_slot(aid);
-    return ad ? ad->snr : 0;
-}
-int get_adapter_db(int aid) {
-    adapter *ad = get_adapter_slot(aid);
-    return ad ? ad->db : 0;
-}
-int get_adapter_ber(int aid) {
-    adapter *ad = get_adapter_slot(aid);
-    return ad ? (int)ad->ber : 0;
-}
-// master_sid/sid_cnt are ints read as one byte, as before.
-// GCC and clang support offsetof() on this non-standard-layout struct
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Winvalid-offsetof"
-int get_adapter_master(int aid) {
-    adapter *ad = get_adapter_slot(aid);
-    if (!ad)
-        return 0;
-    return *(uint8_t *)((char *)ad + offsetof(adapter, master_sid));
-}
-int get_adapter_sidcount(int aid) {
-    adapter *ad = get_adapter_slot(aid);
-    if (!ad)
-        return 0;
-    return *(uint8_t *)((char *)ad + offsetof(adapter, sid_cnt));
-}
-#pragma GCC diagnostic pop
-int get_adapter_pa(int aid) {
-    adapter *ad = get_adapter_slot(aid);
-    return ad ? ad->pa : 0;
-}
-int get_adapter_fn(int aid) {
-    adapter *ad = get_adapter_slot(aid);
-    return ad ? ad->fn : 0;
-}
-
-_symbols adapters_sym[] = {
-    {"ad_enabled", VAR_FUNCTION_INT, (void *)&get_adapter_enabled, 0,
-     MAX_ADAPTERS, 0},
-    {"ad_type", VAR_FUNCTION_INT, (void *)&get_adapter_type, 0, MAX_ADAPTERS,
-     0},
-    {"ad_pos", VAR_FUNCTION_INT, (void *)&get_adapter_diseqc, 0, MAX_ADAPTERS,
-     0},
-    {"ad_freq", VAR_FUNCTION_INT, (void *)&get_adapter_freq, 1.f / 1000,
-     MAX_ADAPTERS, 0},
-    {"ad_strength", VAR_FUNCTION_INT, (void *)&get_adapter_strength, 0,
-     MAX_ADAPTERS, 0},
-    {"ad_snr", VAR_FUNCTION_INT, (void *)&get_adapter_snr, 0, MAX_ADAPTERS, 0},
-    {"ad_db", VAR_FUNCTION_INT, (void *)&get_adapter_db, 0, MAX_ADAPTERS, 0},
-    {"ad_ber", VAR_FUNCTION_INT, (void *)&get_adapter_ber, 0, MAX_ADAPTERS, 0},
-    {"ad_pol", VAR_FUNCTION_INT, (void *)&get_adapter_pol, 0, MAX_ADAPTERS, 0},
-    {"ad_sr", VAR_FUNCTION_INT, (void *)&get_adapter_sr, 1.f / 1000,
-     MAX_ADAPTERS, 0},
-    {"ad_bw", VAR_FUNCTION_INT, (void *)&get_adapter_bw, 1.f / 1000,
-     MAX_ADAPTERS, 0},
-    {"ad_stream", VAR_FUNCTION_INT, (void *)&get_adapter_plp_isi, 0,
-     MAX_ADAPTERS, 0},
-    {"ad_fe", VAR_FUNCTION_INT, (void *)&get_adapter_fe, 0, MAX_ADAPTERS, 0},
-    {"ad_master", VAR_FUNCTION_INT, (void *)&get_adapter_master, 0,
-     MAX_ADAPTERS, 0},
-    {"ad_sidcount", VAR_FUNCTION_INT, (void *)&get_adapter_sidcount, 0,
-     MAX_ADAPTERS, 0},
-    {"ad_phyad", VAR_FUNCTION_INT, (void *)&get_adapter_pa, 0, MAX_ADAPTERS, 0},
-    {"ad_phyfd", VAR_FUNCTION_INT, (void *)&get_adapter_fn, 0, MAX_ADAPTERS, 0},
-    {"ad_sys", VAR_FUNCTION_INT, (void *)&get_adapter_sys, 0, MAX_ADAPTERS, 0},
-    {"ad_mtype", VAR_FUNCTION_INT, (void *)&get_adapter_mtype, 0, MAX_ADAPTERS,
-     0},
-
-    {"ad_t2id", VAR_FUNCTION_INT, (void *)&get_adapter_t2id, 0, MAX_ADAPTERS,
-     0},
-    {"ad_c2tft", VAR_FUNCTION_INT, (void *)&get_adapter_c2tft, 0, MAX_ADAPTERS,
-     0},
-    {"ad_plp", VAR_FUNCTION_INT, (void *)&get_adapter_ds, 0, MAX_ADAPTERS, 0},
-    {"ad_plsc", VAR_FUNCTION_INT, (void *)&get_adapter_pls_code, 0,
-     MAX_ADAPTERS, 0},
-    {"ad_sm", VAR_FUNCTION_INT, (void *)&get_adapter_sm, 0, MAX_ADAPTERS, 0},
-    {"ad_gi", VAR_FUNCTION_INT, (void *)&get_adapter_gi, 0, MAX_ADAPTERS, 0},
-
-    {"ad_allsys", VAR_FUNCTION_STRING, (void *)&get_all_delsys, 0, MAX_ADAPTERS,
-     0},
-    {"ad_pids", VAR_FUNCTION_STRING, (void *)&get_adapter_pids, 0, MAX_ADAPTERS,
-     0},
-    {"ad_ccerr", VAR_FUNCTION_INT, (void *)&get_adapter_ccerrs, 0, MAX_ADAPTERS,
-     0},
-    {"ad_ccerr2", VAR_FUNCTION_INT, (void *)&get_adapter_ccerrs2, 0,
-     MAX_ADAPTERS, 0},
-    {"ad_decerr", VAR_FUNCTION_INT, (void *)&get_adapter_decerrs, 0,
-     MAX_ADAPTERS, 0},
-    {"tuner_s2", VAR_INT, &tuner_s2, 1, 0, 0},
-    {"tuner_t2", VAR_INT, &tuner_t2, 1, 0, 0},
-    {"tuner_c2", VAR_INT, &tuner_c2, 1, 0, 0},
-    {"tuner_t", VAR_INT, &tuner_t, 1, 0, 0},
-    {"tuner_c", VAR_INT, &tuner_c, 1, 0, 0},
-    {"tuner_ac", VAR_INT, &tuner_ac, 1, 0, 0},
-    {"tuner_at", VAR_INT, &tuner_at, 1, 0, 0},
-    {"ad_disabled", VAR_ARRAY_INT8, disabled, 1, MAX_ADAPTERS, 0},
-    {"ad_adapter_names", VAR_FUNCTION_STRING, (void *)&get_adapter_name, 0,
-     MAX_ADAPTERS, 0},
-    {NULL, 0, NULL, 0, 0, 0}};

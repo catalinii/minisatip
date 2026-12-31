@@ -96,6 +96,18 @@ if(NETCEIVER_LIBRARY AND NETCEIVER_INCLUDE_DIR)
     set(NETCVCLIENT_DEFAULT ON)
 endif()
 
+if(POLICY CMP0135)
+    cmake_policy(SET CMP0135 NEW)
+endif()
+include(FetchContent)
+set(JSON_SystemInclude ON)
+FetchContent_Declare(nlohmann_json
+    URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz
+    URL_HASH SHA256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa
+    TLS_VERIFY TRUE
+)
+FetchContent_MakeAvailable(nlohmann_json)
+
 find_package(Threads REQUIRED)
 set(MINISATIP_LIBS Threads::Threads)
 if(STDCPPEXP_LIBRARY)
@@ -249,7 +261,7 @@ set(MINISATIP_SOURCES
     src/httpc.cpp
     src/opts.cpp
     src/utils.cpp
-    src/api/symbols.cpp
+    src/api/state_json.cpp
     src/api/variables.cpp
     src/utils/dvb/dvb_support.cpp
     src/utils/logging/logging.cpp
@@ -311,7 +323,7 @@ if(STATIC)
     target_link_options(minisatip PRIVATE -static)
 endif()
 
-target_link_libraries(minisatip PRIVATE ${MINISATIP_LIBS})
+target_link_libraries(minisatip PRIVATE ${MINISATIP_LIBS} nlohmann_json::nlohmann_json)
 install(TARGETS minisatip RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 # The web interface: -R <datadir>/minisatip/html, or <datadir>/minisatip as
 # working directory (-R defaults to html); status.html is executable in git
@@ -372,6 +384,7 @@ if(BUILD_TESTING)
 
     # Compile common test sources once as an object library
     add_library(test_main_lib OBJECT ${TEST_MAIN_SOURCES})
+    target_link_libraries(test_main_lib PRIVATE nlohmann_json::nlohmann_json)
     target_include_directories(test_main_lib PRIVATE
         ${CMAKE_SOURCE_DIR}/src
         ${CMAKE_BINARY_DIR}
@@ -422,7 +435,7 @@ if(BUILD_TESTING)
                 -fsanitize=leak
             )
         endif()
-        target_link_libraries(${TEST_NAME} PRIVATE ${TEST_LIBS})
+        target_link_libraries(${TEST_NAME} PRIVATE ${TEST_LIBS} nlohmann_json::nlohmann_json)
         add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME})
     endforeach()
 endif()

@@ -19,17 +19,23 @@
  * USA
  *
  */
+#include "adapter.h"
 #include "api/variables.h"
 #include "ca.h"
 #include "minisatip.h"
 #include "socketworks.h"
 #include "utils/testing.h"
+#include "utils/ticks.h"
+#include <array>
+#include <nlohmann/json.hpp>
 #include <stdlib.h>
 #include <string.h>
 #include <string>
+#include <string_view>
 #include <sys/socket.h>
 #include <sys/uio.h>
 #include <unistd.h>
+#include <utility>
 
 int test_get_command_line_string() {
     int argc = 4;
@@ -45,20 +51,22 @@ int test_get_command_line_string() {
     return 0;
 }
 
-int test_version_var_eval() {
+int test_satip_xml_template() {
     ASSERT(app_version[0] != '\0', "version should not be empty");
-
-    char var[] = "$version$";
-    int len = is_var(var);
-    ASSERT(len > 0, "$version$ should be recognized as a variable");
-
-    char dest[256];
-    memset(dest, 0, sizeof(dest));
-    int nb = var_eval(var, len, dest, sizeof(dest) - 1);
-    ASSERT(nb > 0, "var_eval should produce output for $version$");
-    ASSERT(strcmp(dest, app_version) == 0,
-           "$version$ should expand to the version string");
-
+    std::string host = "$http_host$/$tuner_s2$";
+    auto *saved_host = std::exchange(opts.http_host, host.data());
+    const int saved_tuners = std::exchange(tuner_s2, 3);
+    const auto rendered = render_satip_xml(
+        "<modelNumber>$version$</modelNumber><host>$http_host$</host>"
+        "<cap>DVBS2-$tuner_s2$</cap>");
+    opts.http_host = saved_host;
+    tuner_s2 = saved_tuners;
+    ASSERT(rendered.contains(std::string{"<modelNumber>"} + app_version +
+                             "</modelNumber>"),
+           "SAT>IP XML should contain the version");
+    ASSERT(rendered.contains("<host>" + host + "</host>"),
+           "replacement text must be preserved verbatim");
+    ASSERT(rendered.contains("<cap>DVBS2-3</cap>"), "SAT>IP tuner count");
     return 0;
 }
 
@@ -166,6 +174,202 @@ static ssize_t capture_http_writev(int fd, const struct iovec *io, int len) {
     return total;
 }
 
+int test_read_http_state_json() {
+    std::array<int, 2> pair{};
+    ASSERT(socketpair(AF_UNIX, SOCK_STREAM, 0, pair.data()) == 0,
+           "socketpair failed");
+    const int id =
+        sockets_add(pair[0], nullptr, -1, TYPE_HTTP, nullptr, nullptr, nullptr);
+    if (id < 0) {
+        close(pair[0]);
+        close(pair[1]);
+        return 1;
+    }
+    auto *socket = get_sockets(id);
+    std::string request = "GET /state.json HTTP/1.0\r\n\r\n";
+    socket->buf = reinterpret_cast<std::uint8_t *>(request.data());
+    socket->rlen = static_cast<int>(request.size());
+
+    adapter ad{};
+    ad.enabled = 1;
+    ad.type = ADAPTER_DVB;
+    ad.tp.freq = 11700000;
+    ad.adapter_name = "tuner \"A\"\n";
+    const int slot = MAX_ADAPTERS - 1;
+    auto *saved_adapter = std::exchange(a.back(), &ad);
+
+    constexpr std::size_t stream_id = 11;
+    ad.pids[0].pid = 100;
+    ad.pids[0].flags = PID_STATE_ACTIVE;
+    ad.pids[0].sid.insert(static_cast<int>(stream_id));
+    ad.pids[1].pid = 200;
+    ad.pids[1].flags = PID_STATE_ACTIVE;
+    ad.pids[2].pid = 300;
+    ad.pids[2].flags = PID_STATE_NEW;
+    ad.pids[2].sid.insert(static_cast<int>(stream_id));
+    const auto saved_stream_count = streams_pool.size();
+    streams client{};
+    client.id = static_cast<int>(stream_id);
+    client.enabled = true;
+    client.do_play = 1;
+    client.adapter = slot;
+    client.rsock_id = -1;
+    client.type = STREAM_RTSP_TCP;
+    std::ranges::copy("test client", client.useragent);
+    streams_pool.extend_to(stream_id + 1);
+    auto *saved_stream = streams_pool.slot(stream_id).exchange(&client);
+
+    std::array<char, 1024> sdp{};
+    describe_adapter(static_cast<int>(stream_id), slot, sdp.data(), sdp.size());
+    const auto saved_options = opts;
+    std::array<char, 64> current{}, running{};
+    std::string name(300 * 1024, 'x');
+    name += "\xFF";
+    opts.name_app = name.data();
+    opts.datetime_current = current.data();
+    opts.time_running = running.data();
+    opts.disable_ssdp = 1;
+
+    captured_http.clear();
+    const auto saved_writev = std::exchange(_writev, capture_http_writev);
+    read_http(socket);
+    _writev = saved_writev;
+    opts = saved_options;
+    streams_pool.slot(stream_id) = saved_stream;
+    streams_pool.shrink_to(saved_stream_count);
+    a.back() = saved_adapter;
+    sockets_del(id);
+    close(pair[1]);
+
+    const std::string_view response = captured_http;
+    ASSERT(response.starts_with("HTTP/1.0 200 OK\r\n"), "missing 200 OK");
+    const auto separator = response.find("\r\n\r\n");
+    ASSERT(separator != std::string_view::npos, "missing header delimiter");
+    const auto body = response.substr(separator + 4);
+    const auto headers = response.substr(0, separator + 2);
+    ASSERT(
+        headers.contains("Content-Type: application/json; charset=utf-8\r\n"),
+        "missing JSON content type");
+    ASSERT(headers.contains("Content-Length: " + std::to_string(body.size()) +
+                            "\r\n"),
+           "wrong body length");
+
+    const auto state = nlohmann::json::parse(body, nullptr, false);
+    ASSERT(state.is_object(), "body must be a complete JSON object");
+    const auto &server = state.at("server");
+    ASSERT(server.at("version") == app_version, "version value changed");
+    name.replace(name.size() - 1, 1, "\uFFFD");
+    ASSERT(server.at("name_app") == name,
+           "large text or invalid UTF-8 was lost");
+
+    const auto &adapters = state.at("adapters");
+    ASSERT(adapters.is_array() && adapters.size() == 1,
+           "omit unallocated adapters");
+    const auto &tuner = adapters.front();
+    ASSERT(tuner.at("id") == slot, "preserve a sparse adapter ID");
+    ASSERT(tuner.at("enabled").is_number_integer(), "numeric flag");
+    ASSERT(tuner.at("enabled") == 1, "enabled value");
+    ASSERT(tuner.at("freq") == 11700, "frequency scale changed");
+    ASSERT(tuner.at("name") == ad.adapter_name, "adapter name escaping");
+    ASSERT(tuner.at("pids") == "100,200,300", "adapter lists pending PIDs");
+
+    const auto &clients = state.at("streams");
+    ASSERT(clients.is_array() && clients.size() == 1,
+           "omit unallocated streams");
+    const auto &stream = clients.front();
+    ASSERT(stream.at("id") == stream_id, "preserve a sparse stream ID");
+    ASSERT(stream.at("adapter") == slot, "stream association");
+    ASSERT(stream.at("proto") == "RTP/TCP", "stream protocol");
+    ASSERT(stream.at("useragent") == "test client", "stream user agent");
+    ASSERT(stream.at("pids") == "100", "stream lists only its active PIDs");
+    ASSERT(std::string_view{sdp.data()}.ends_with(";pids=100"),
+           "RTSP describes the same stream PIDs");
+    return 0;
+}
+
+int test_read_http_bandwidth_json() {
+    std::array<int, 2> pair{};
+    ASSERT(socketpair(AF_UNIX, SOCK_STREAM, 0, pair.data()) == 0,
+           "socketpair failed");
+    const int id =
+        sockets_add(pair[0], nullptr, -1, TYPE_HTTP, nullptr, nullptr, nullptr);
+    if (id < 0) {
+        close(pair[0]);
+        close(pair[1]);
+        return 1;
+    }
+
+    auto &counters = bandwidth_counters;
+    counters.sent_bytes = 2'053'248;
+    counters.dmx_bytes = 8'447;
+    counters.total_bytes = 0;
+    counters.buffered_bytes = 4'294'967'313;
+    counters.dropped_bytes = 4'294'967'314;
+    counters.read_time_us = 12'500;
+    counters.read_calls = 4;
+    counters.write_calls = 4'294'967'295U;
+    counters.failed_write_calls = 2;
+
+    extern std::int64_t init_tick;
+    getTick();
+    const auto saved_tick = init_tick;
+    init_tick -= 1500;
+    sockets timer{};
+    calculate_bw(&timer);
+    init_tick = saved_tick;
+    const bool interval_drained =
+        counters.sent_bytes.load() == 0 && counters.write_calls.load() == 0;
+
+    auto *socket = get_sockets(id);
+    std::string request = "POST /bandwidth.json HTTP/1.0\r\n"
+                          "Content-Length: 0\r\n\r\n";
+    socket->buf = reinterpret_cast<std::uint8_t *>(request.data());
+    socket->rlen = static_cast<int>(request.size());
+
+    const auto saved_options = opts;
+    std::array<char, 64> current{}, running{};
+    opts.datetime_current = current.data();
+    opts.time_running = running.data();
+    opts.disable_ssdp = 1;
+
+    captured_http.clear();
+    const auto saved_writev = std::exchange(_writev, capture_http_writev);
+    read_http(socket);
+    _writev = saved_writev;
+    opts = saved_options;
+    sockets_del(id);
+    close(pair[1]);
+
+    const std::string_view response = captured_http;
+    ASSERT(response.starts_with("HTTP/1.0 200 OK\r\n"), "missing 200 OK");
+    const auto separator = response.find("\r\n\r\n");
+    ASSERT(separator != std::string_view::npos, "missing header delimiter");
+    const auto body = response.substr(separator + 4);
+    const auto headers = response.substr(0, separator + 2);
+    ASSERT(
+        headers.contains("Content-Type: application/json; charset=utf-8\r\n"),
+        "missing JSON content type");
+    ASSERT(headers.contains("Content-Length: " + std::to_string(body.size()) +
+                            "\r\n"),
+           "wrong body length");
+
+    const nlohmann::json expected{{"bw", 2005},
+                                  {"dmx", 8},
+                                  {"tbw", 2},
+                                  {"reads", 4},
+                                  {"writes", 4'294'967'295U},
+                                  {"fwrites", 2},
+                                  {"ns_read", 3125},
+                                  {"tt", 12},
+                                  {"buffered", 4'294'967'313},
+                                  {"dropped", 4'294'967'314}};
+    ASSERT(nlohmann::json::parse(body, nullptr, false) == expected,
+           "bandwidth fields, units, or precision changed");
+    ASSERT(interval_drained,
+           "interval counters should be drained after sampling");
+    return 0;
+}
+
 int test_read_http_mmi_json() {
     ca_clear_mmi_messages();
     char dt_buf[64] = {};
@@ -237,10 +441,12 @@ int test_incomplete_and_invalid_requests() {
 int main() {
     TEST_FUNC(test_get_command_line_string(), "test get_command_line_string()");
     TEST_FUNC(test_log_module_mask(), "test -l/-v module name to log bit");
-    TEST_FUNC(test_version_var_eval(), "test $version$ expansion");
+    TEST_FUNC(test_satip_xml_template(), "test SAT>IP XML expansion");
     TEST_FUNC(test_escape_json_string(), "test escape_json_string()");
     TEST_FUNC(test_incomplete_and_invalid_requests(), "test request framing");
+    TEST_FUNC(test_read_http_state_json(), "test GET /state.json");
     TEST_FUNC(test_read_http_mmi_json(), "test GET /mmi.json via read_http()");
+    TEST_FUNC(test_read_http_bandwidth_json(), "test POST /bandwidth.json");
 
     return 0;
 }
