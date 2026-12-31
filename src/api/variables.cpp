@@ -23,29 +23,44 @@
 #include "adapter.h"
 #include "minisatip.h"
 #include "utils/logging/logging.h"
+#include <algorithm>
+#include <array>
 #include <utility>
 
 std::string render_satip_xml(std::string_view xml) {
-    const std::pair<std::string_view, std::string> replacements[] = {
-        {"$version$", app_version},
-        {"$uuid$", opts.uuid},
-        {"$http_host$", opts.http_host ? opts.http_host : ""},
-        {"$tuner_s2$", std::to_string(tuner_s2)},
-        {"$tuner_t2$", std::to_string(tuner_t2)},
-        {"$tuner_c2$", std::to_string(tuner_c2)},
-        {"$tuner_t$", std::to_string(tuner_t)},
-        {"$tuner_c$", std::to_string(tuner_c)},
-        {"$tuner_ac$", std::to_string(tuner_ac)},
-        {"$tuner_at$", std::to_string(tuner_at)},
-    };
+    const auto replacements =
+        std::to_array<std::pair<std::string_view, std::string>>({
+            {"$version$", app_version},
+            {"$uuid$", opts.uuid},
+            {"$http_host$", opts.http_host ? opts.http_host : ""},
+            {"$tuner_s2$", std::to_string(tuner_s2)},
+            {"$tuner_t2$", std::to_string(tuner_t2)},
+            {"$tuner_c2$", std::to_string(tuner_c2)},
+            {"$tuner_t$", std::to_string(tuner_t)},
+            {"$tuner_c$", std::to_string(tuner_c)},
+            {"$tuner_ac$", std::to_string(tuner_ac)},
+            {"$tuner_at$", std::to_string(tuner_at)},
+        });
 
-    std::string result{xml};
-    for (const auto &[token, value] : replacements) {
-        auto pos = result.find(token);
-        while (pos != std::string::npos) {
-            result.replace(pos, token.size(), value);
-            pos = result.find(token, pos + value.size());
+    std::string result;
+    result.reserve(xml.size());
+    while (!xml.empty()) {
+        const auto pos = xml.find('$');
+        result += xml.substr(0, pos);
+        if (pos == std::string_view::npos)
+            break;
+        xml.remove_prefix(pos);
+        const auto match =
+            std::ranges::find_if(replacements, [xml](const auto &entry) {
+                return xml.starts_with(entry.first);
+            });
+        if (match == replacements.end()) {
+            result += '$';
+            xml.remove_prefix(1);
+            continue;
         }
+        result += match->second;
+        xml.remove_prefix(match->first.size());
     }
     return result;
 }

@@ -116,6 +116,8 @@ that the change introduced the problem.
 
 - Join sparse status records and previous samples by slot ID. Test slots
   appearing and disappearing between polls.
+- Expand tokens once over the original template. Test replacement text
+  that contains another token.
 - Validate wire lengths before pointer arithmetic. Count the full header
   against capacity and distinguish missing bytes from a frame that cannot fit.
 - Bound nested descriptor loops by their enclosing section, excluding
@@ -206,6 +208,8 @@ that the change introduced the problem.
 - Check the lifetime of borrowed data and pooled objects across reuse.
   Value-initialize temporaries with owning destructors. Restore test
   globals before stack objects go out of scope.
+- Check liveness before exporting pooled records. Test the interval
+  between closing a slot and reusing it.
 
 ### Build dependencies
 

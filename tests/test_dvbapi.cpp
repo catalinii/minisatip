@@ -436,6 +436,7 @@ int test_key_ecmpids_lists_live_pids() {
     k->filter_id[2] = 9;
     k->pid[2] = 100; // same ECM pid, second filter
     k->pid[3] = 55;  // stale pid in a freed slot
+    k->enabled = true;
     ASSERT(status_record("keys", k->id).at("ecmpids") == "100,101",
            "live pids listed once each");
 
@@ -446,6 +447,7 @@ int test_key_ecmpids_lists_live_pids() {
     ASSERT(status_record("keys", MAX_KEYS).is_null(),
            "out of range key reads empty");
 
+    k->enabled = false;
     k->allocated = false;
     return 0;
 }
@@ -503,6 +505,7 @@ int test_cryptinfo_state_from_ecm_info() {
 
     // The slot goes back and comes out again for another channel.
     keys_del(id);
+    ASSERT(status_record("keys", id).is_null(), "deleted key still visible");
     int again = keys_add(0, pmt_id);
     ASSERT(again >= 0, "no key on reuse");
     SKey *fresh = keys[static_cast<size_t>(again)];

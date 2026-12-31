@@ -187,29 +187,26 @@ std::string_view stream_protocol(int type) {
     }
 }
 
-json stream_json(int id, const streams &slot) {
-    const bool enabled = slot.enabled.load();
-    const auto address = enabled ? slot.sa : USockAddr{};
+json stream_json(const streams &slot) {
+    if (!slot.enabled)
+        return {};
+    const auto address = slot.sa;
     std::array<char, INET6_ADDRSTRLEN> host{};
-    if (enabled)
-        get_sockaddr_host(address, host.data(),
-                          static_cast<socklen_t>(host.size()));
-    auto *socket = enabled ? get_sockets(slot.rsock_id) : nullptr;
+    get_sockaddr_host(address, host.data(),
+                      static_cast<socklen_t>(host.size()));
+    auto *socket = get_sockets(slot.rsock_id);
 
-    return {
-        {"id", id},
-        {"enabled", static_cast<int>(enabled)},
-        {"play", slot.do_play},
-        {"adapter", slot.adapter.load()},
-        {"useragent", bounded_text(slot.useragent)},
-        {"rhost", host.data()},
-        {"rport", enabled ? get_sockaddr_port(address) : 0},
-        {"proto", enabled ? stream_protocol(slot.type) : std::string_view{}},
-        {"pids", get_stream_pids(id, slot)},
-        {"overflow", socket    ? socket->overflow
-                     : enabled ? -1
-                               : 0},
-        {"buffered", socket ? queued_bytes(socket) : 0}};
+    return {{"id", slot.id},
+            {"enabled", 1},
+            {"play", slot.do_play},
+            {"adapter", slot.adapter.load()},
+            {"useragent", bounded_text(slot.useragent)},
+            {"rhost", host.data()},
+            {"rport", get_sockaddr_port(address)},
+            {"proto", stream_protocol(slot.type)},
+            {"pids", get_stream_pids(slot.id, slot)},
+            {"overflow", socket ? socket->overflow : -1},
+            {"buffered", socket ? queued_bytes(socket) : 0}};
 }
 
 #ifndef DISABLE_DVBAPI
@@ -226,21 +223,21 @@ std::string ecm_pids(const SKey &key) {
     return iterable_to_string(pids, ",");
 }
 
-json key_json(int id, SKey &key) {
+json key_json(SKey &key) {
     json result;
-    int pmt_id = -1;
+    int pmt_id{};
     {
         std::lock_guard<SMutex> lock(key.mutex);
-        const bool enabled = key.enabled.load();
-        if (enabled)
-            pmt_id = key.pmt_id;
-        result = {{"id", id},
-                  {"enabled", static_cast<int>(enabled)},
+        if (!key.enabled)
+            return {};
+        pmt_id = key.pmt_id;
+        result = {{"id", key.id},
+                  {"enabled", 1},
                   {"hops", key.hops},
                   {"ecmtime", key.ecmtime},
                   {"pmt", key.pmt_pid},
-                  {"caid", enabled ? key.caid : 0},
-                  {"info_pid", enabled ? key.info_pid : 0},
+                  {"caid", key.caid},
+                  {"info_pid", key.info_pid},
                   {"adapter", key.adapter},
                   {"ecmpids", ecm_pids(key)},
                   {"cardsystem", bounded_text(key.cardsystem)},
@@ -296,14 +293,14 @@ std::string get_json_state() {
             devices.push_back(ca_json(id, *device));
 #endif
     }
-    for (int id : std::views::iota(0, MAX_STREAMS)) {
-        if (const auto *slot = streams_pool[static_cast<std::size_t>(id)])
-            stream_records.push_back(stream_json(id, *slot));
+    for (const auto *slot : streams_pool) {
+        if (auto record = stream_json(*slot); !record.is_null())
+            stream_records.push_back(std::move(record));
     }
 #ifndef DISABLE_DVBAPI
-    for (int id : std::views::iota(0, MAX_KEYS)) {
-        if (auto *key = keys[static_cast<std::size_t>(id)])
-            keys_json.push_back(key_json(id, *key));
+    for (auto *key : keys) {
+        if (auto record = key_json(*key); !record.is_null())
+            keys_json.push_back(std::move(record));
     }
 #endif
 

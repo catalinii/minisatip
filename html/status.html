@@ -573,7 +573,11 @@
 							}
 							// DVB-C2
 							case 19: {
-								params += "&plp=" + adapter.plp + "&c2tft=" + pol[adapter.c2tft] + "&ds=" + pol[adapter.ds] + "&sr=" + adapter.sr
+								params += "&c2tft=" + adapter.c2tft + "&sr=" + adapter.sr;
+								if (adapter.stream >= 0)
+									params += "&plp=" + adapter.stream;
+								if (adapter.plp >= 0)
+									params += "&ds=" + adapter.plp;
 								break;
 							}
 							// DVB-T2

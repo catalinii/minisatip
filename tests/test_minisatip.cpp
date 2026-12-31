@@ -52,12 +52,21 @@ int test_get_command_line_string() {
 }
 
 int test_satip_xml_template() {
+    ASSERT(app_version[0] != '\0', "version should not be empty");
+    std::string host = "$http_host$/$tuner_s2$";
+    auto *saved_host = std::exchange(opts.http_host, host.data());
+    const int saved_tuners = std::exchange(tuner_s2, 3);
     const auto rendered = render_satip_xml(
-        "<modelNumber>$version$</modelNumber><cap>DVBS2-$tuner_s2$</cap>");
+        "<modelNumber>$version$</modelNumber><host>$http_host$</host>"
+        "<cap>DVBS2-$tuner_s2$</cap>");
+    opts.http_host = saved_host;
+    tuner_s2 = saved_tuners;
     ASSERT(rendered.contains(std::string{"<modelNumber>"} + app_version +
                              "</modelNumber>"),
            "SAT>IP XML should contain the version");
-    ASSERT(rendered.contains("<cap>DVBS2-0</cap>"), "SAT>IP tuner count");
+    ASSERT(rendered.contains("<host>" + host + "</host>"),
+           "replacement text must be preserved verbatim");
+    ASSERT(rendered.contains("<cap>DVBS2-3</cap>"), "SAT>IP tuner count");
     return 0;
 }
 
@@ -200,6 +209,7 @@ int test_read_http_state_json() {
     ad.pids[2].sid.insert(static_cast<int>(stream_id));
     const auto saved_stream_count = streams_pool.size();
     streams client{};
+    client.id = static_cast<int>(stream_id);
     client.enabled = true;
     client.do_play = 1;
     client.adapter = slot;
@@ -301,7 +311,7 @@ int test_read_http_bandwidth_json() {
     counters.failed_write_calls = 2;
 
     extern std::int64_t init_tick;
-    (void)getTick();
+    getTick();
     const auto saved_tick = init_tick;
     init_tick -= 1500;
     sockets timer{};

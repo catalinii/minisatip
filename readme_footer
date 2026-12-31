@@ -52,8 +52,9 @@ rm -rf minisatip
 `adapters` and `streams`. The `keys` and `ca_devices` arrays are empty when
 those features are unavailable.
 
-Each array contains objects with an explicit `id`. Unallocated slots are
-omitted, so consumers should use IDs and `stream.adapter` to associate
+Each array contains objects with an explicit `id`. The stream and key
+arrays include only enabled entries. Adapter and CA records can also
+describe disabled devices. Use IDs and `stream.adapter` to associate
 records. This replaces the previous parallel arrays such as `ad_freq`
 and `st_adapter`. Deploy the updated `status.html` and `satfinder.html`
 together with the binary.

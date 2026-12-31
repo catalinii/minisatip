@@ -12,6 +12,7 @@
 #include "dvb.h"
 #include "minisatip.h"
 #include "socketworks.h"
+#include "state_json_test.h"
 #include "stream.h"
 #include "utils.h"
 #include "utils/testing.h"
@@ -868,6 +869,8 @@ int test_streams_full() {
     get_sid(ids[0])->rtime = 1;
     close_stream(ids[0]);
     ASSERT(!streams_full(), "streams should not be full after close");
+    ASSERT(status_record("streams", ids[0]).is_null(),
+           "closed stream still visible");
 
     // The freed slot is the only one: a new stream must not inherit its state
     int id = streams_add();
