@@ -198,6 +198,8 @@ struct struct_adapter {
     char thread_name[5];
     char null_packets;
     int drop_encrypted;
+    // -k for local tuners, ~ for a SAT>IP server
+    char emulate_pids_all;
     char failed_adapter; // failed adapters will not be closed due to timeout
                          // nor chosen in get_free_adapters
 #ifndef DISABLE_PMT
