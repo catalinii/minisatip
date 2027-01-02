@@ -378,8 +378,7 @@ static void reset_cat_owner(ddci_device_t *d) {
 }
 
 // Promotes a surviving active adapter to feed the CAT and own ddpid 20 (TDT).
-static int promote_cat_owner(ddci_device_t *d, int leaving_ad,
-                             int leaving_pmt) {
+static int promote_cat_owner(ddci_device_t *d, int leaving_ad, int leaving_pmt) {
     int next_owner = -1, next_tid = -1;
     for (int i = 0; i < d->max_channels; i++) {
         int id = d->pmt[i].id;
@@ -1557,9 +1556,9 @@ static void ddci_push_loop(int id, int fe) {
                 d->push_cv.wait_for(
                     lock, std::chrono::milliseconds(DDCI_PUSH_TICK_MS), [&] {
                         return d->push_stop.load() ||
-                               (armed &&
-                                (tokens >= DVB_FRAME ||
-                                 (wire_off != 0 && fifo_used(f) > 0))) ||
+                               (armed && (tokens >= DVB_FRAME ||
+                                          (wire_off != 0 &&
+                                           fifo_used(f) > 0))) ||
                                (!armed && fifo_used(f) >= DDCI_PUSH_RESERVE);
                     });
             if (d->push_stop.load())
@@ -1644,7 +1643,8 @@ static void ddci_push_loop(int id, int fe) {
             tokens -= w;
             // Only ring bytes went out; skipping by raw w would eat
             // unwritten bytes and break the grid.
-            size_t from_ring = std::min(static_cast<size_t>(w), ring_total);
+            size_t from_ring =
+                std::min(static_cast<size_t>(w), ring_total);
             if (from_ring) {
                 std::lock_guard<std::mutex> lock(d->push_mutex);
                 fifo_skip_bytes(f, from_ring);
