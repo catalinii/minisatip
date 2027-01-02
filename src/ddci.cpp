@@ -41,6 +41,9 @@
 
 #include "ca.h"
 #include "ddci.h"
+#ifndef DISABLE_MEGASAT
+#include "megasat.h"
+#endif
 #include "dvb.h"
 #include "minisatip.h"
 #include "socketworks.h"
@@ -2828,6 +2831,10 @@ void find_ddci_adapter() {
     // falls through to the loopback tail below (holes may remain).
     for (i = 0; i < MAX_ADAPTERS && na < MAX_ADAPTERS; i++)
         for (j = 0; j < MAX_ADAPTERS; j++) {
+#ifndef DISABLE_MEGASAT
+            if (megasat_is_tb100(i))
+                continue;
+#endif
             cnt = 0;
             sprintf(buf, "/dev/dvb/adapter%d/ca%d", i, j);
             if (!access(buf, R_OK))

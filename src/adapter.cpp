@@ -35,6 +35,9 @@
 
 #include "adapter.h"
 #include "dvb.h"
+#ifndef DISABLE_MEGASAT
+#include "megasat.h"
+#endif
 #include "dvbapi.h"
 #include "pmt.h"
 #include "socketworks.h"
@@ -172,6 +175,9 @@ void find_adapters() {
 #ifndef DISABLE_NETCVCLIENT
     find_netcv_adapter();
 #endif
+#ifndef DISABLE_MEGASAT
+    find_megasat_adapter();
+#endif
 #ifndef DISABLE_DDCI
     find_ddci_adapter();
 #endif
@@ -251,6 +257,9 @@ void adapter_set_dvr(adapter *ad) {
                     (socket_action)adapter_timeout);
     memset(ad->buf, 0, static_cast<size_t>(ad->lbuf + 1));
     set_socket_buffer(ad->sock, (unsigned char *)ad->buf, ad->lbuf);
+#ifndef DISABLE_MEGASAT
+    megasat_setup_dvr(ad);
+#endif
     if (ad->adapter_timeout > 0)
         sockets_timeout(ad->sock, ad->adapter_timeout);
     if (opts.th_priority > 0)
