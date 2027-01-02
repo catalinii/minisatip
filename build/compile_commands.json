@@ -1,0 +1,404 @@
+[
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++  -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -include /home/tux/megasat/minisatip/build/config.h -o CMakeFiles/minisatip.dir/src/minisatip.cpp.o -c /home/tux/megasat/minisatip/src/minisatip.cpp",
+  "file": "/home/tux/megasat/minisatip/src/minisatip.cpp",
+  "output": "CMakeFiles/minisatip.dir/src/minisatip.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++  -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -include /home/tux/megasat/minisatip/build/config.h -o CMakeFiles/minisatip.dir/src/socketworks.cpp.o -c /home/tux/megasat/minisatip/src/socketworks.cpp",
+  "file": "/home/tux/megasat/minisatip/src/socketworks.cpp",
+  "output": "CMakeFiles/minisatip.dir/src/socketworks.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++  -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -include /home/tux/megasat/minisatip/build/config.h -o CMakeFiles/minisatip.dir/src/stream.cpp.o -c /home/tux/megasat/minisatip/src/stream.cpp",
+  "file": "/home/tux/megasat/minisatip/src/stream.cpp",
+  "output": "CMakeFiles/minisatip.dir/src/stream.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++  -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -include /home/tux/megasat/minisatip/build/config.h -o CMakeFiles/minisatip.dir/src/adapter.cpp.o -c /home/tux/megasat/minisatip/src/adapter.cpp",
+  "file": "/home/tux/megasat/minisatip/src/adapter.cpp",
+  "output": "CMakeFiles/minisatip.dir/src/adapter.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++  -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -include /home/tux/megasat/minisatip/build/config.h -o CMakeFiles/minisatip.dir/src/httpc.cpp.o -c /home/tux/megasat/minisatip/src/httpc.cpp",
+  "file": "/home/tux/megasat/minisatip/src/httpc.cpp",
+  "output": "CMakeFiles/minisatip.dir/src/httpc.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++  -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -include /home/tux/megasat/minisatip/build/config.h -o CMakeFiles/minisatip.dir/src/opts.cpp.o -c /home/tux/megasat/minisatip/src/opts.cpp",
+  "file": "/home/tux/megasat/minisatip/src/opts.cpp",
+  "output": "CMakeFiles/minisatip.dir/src/opts.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++  -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -include /home/tux/megasat/minisatip/build/config.h -o CMakeFiles/minisatip.dir/src/utils.cpp.o -c /home/tux/megasat/minisatip/src/utils.cpp",
+  "file": "/home/tux/megasat/minisatip/src/utils.cpp",
+  "output": "CMakeFiles/minisatip.dir/src/utils.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++  -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -include /home/tux/megasat/minisatip/build/config.h -o CMakeFiles/minisatip.dir/src/api/state_json.cpp.o -c /home/tux/megasat/minisatip/src/api/state_json.cpp",
+  "file": "/home/tux/megasat/minisatip/src/api/state_json.cpp",
+  "output": "CMakeFiles/minisatip.dir/src/api/state_json.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++  -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -include /home/tux/megasat/minisatip/build/config.h -o CMakeFiles/minisatip.dir/src/api/variables.cpp.o -c /home/tux/megasat/minisatip/src/api/variables.cpp",
+  "file": "/home/tux/megasat/minisatip/src/api/variables.cpp",
+  "output": "CMakeFiles/minisatip.dir/src/api/variables.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++  -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -include /home/tux/megasat/minisatip/build/config.h -o CMakeFiles/minisatip.dir/src/utils/dvb/dvb_support.cpp.o -c /home/tux/megasat/minisatip/src/utils/dvb/dvb_support.cpp",
+  "file": "/home/tux/megasat/minisatip/src/utils/dvb/dvb_support.cpp",
+  "output": "CMakeFiles/minisatip.dir/src/utils/dvb/dvb_support.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++  -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -include /home/tux/megasat/minisatip/build/config.h -o CMakeFiles/minisatip.dir/src/utils/logging/logging.cpp.o -c /home/tux/megasat/minisatip/src/utils/logging/logging.cpp",
+  "file": "/home/tux/megasat/minisatip/src/utils/logging/logging.cpp",
+  "output": "CMakeFiles/minisatip.dir/src/utils/logging/logging.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++  -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -include /home/tux/megasat/minisatip/build/config.h -o CMakeFiles/minisatip.dir/src/utils/fifo.cpp.o -c /home/tux/megasat/minisatip/src/utils/fifo.cpp",
+  "file": "/home/tux/megasat/minisatip/src/utils/fifo.cpp",
+  "output": "CMakeFiles/minisatip.dir/src/utils/fifo.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++  -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -include /home/tux/megasat/minisatip/build/config.h -o CMakeFiles/minisatip.dir/src/utils/ticks.cpp.o -c /home/tux/megasat/minisatip/src/utils/ticks.cpp",
+  "file": "/home/tux/megasat/minisatip/src/utils/ticks.cpp",
+  "output": "CMakeFiles/minisatip.dir/src/utils/ticks.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++  -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -include /home/tux/megasat/minisatip/build/config.h -o CMakeFiles/minisatip.dir/src/utils/uuid.cpp.o -c /home/tux/megasat/minisatip/src/utils/uuid.cpp",
+  "file": "/home/tux/megasat/minisatip/src/utils/uuid.cpp",
+  "output": "CMakeFiles/minisatip.dir/src/utils/uuid.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++  -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -include /home/tux/megasat/minisatip/build/config.h -o CMakeFiles/minisatip.dir/src/dvb.cpp.o -c /home/tux/megasat/minisatip/src/dvb.cpp",
+  "file": "/home/tux/megasat/minisatip/src/dvb.cpp",
+  "output": "CMakeFiles/minisatip.dir/src/dvb.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++  -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -include /home/tux/megasat/minisatip/build/config.h -o CMakeFiles/minisatip.dir/src/megasat.cpp.o -c /home/tux/megasat/minisatip/src/megasat.cpp",
+  "file": "/home/tux/megasat/minisatip/src/megasat.cpp",
+  "output": "CMakeFiles/minisatip.dir/src/megasat.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++  -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -include /home/tux/megasat/minisatip/build/config.h -o CMakeFiles/minisatip.dir/src/pmt.cpp.o -c /home/tux/megasat/minisatip/src/pmt.cpp",
+  "file": "/home/tux/megasat/minisatip/src/pmt.cpp",
+  "output": "CMakeFiles/minisatip.dir/src/pmt.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++  -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -include /home/tux/megasat/minisatip/build/config.h -o CMakeFiles/minisatip.dir/src/tables.cpp.o -c /home/tux/megasat/minisatip/src/tables.cpp",
+  "file": "/home/tux/megasat/minisatip/src/tables.cpp",
+  "output": "CMakeFiles/minisatip.dir/src/tables.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++  -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -include /home/tux/megasat/minisatip/build/config.h -o CMakeFiles/minisatip.dir/src/dvbapi.cpp.o -c /home/tux/megasat/minisatip/src/dvbapi.cpp",
+  "file": "/home/tux/megasat/minisatip/src/dvbapi.cpp",
+  "output": "CMakeFiles/minisatip.dir/src/dvbapi.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++  -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -include /home/tux/megasat/minisatip/build/config.h -o CMakeFiles/minisatip.dir/src/satipc.cpp.o -c /home/tux/megasat/minisatip/src/satipc.cpp",
+  "file": "/home/tux/megasat/minisatip/src/satipc.cpp",
+  "output": "CMakeFiles/minisatip.dir/src/satipc.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++  -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -include /home/tux/megasat/minisatip/build/config.h -o CMakeFiles/minisatip.dir/src/hw_descrambler.cpp.o -c /home/tux/megasat/minisatip/src/hw_descrambler.cpp",
+  "file": "/home/tux/megasat/minisatip/src/hw_descrambler.cpp",
+  "output": "CMakeFiles/minisatip.dir/src/hw_descrambler.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++  -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -include /home/tux/megasat/minisatip/build/config.h -o CMakeFiles/minisatip.dir/src/ca.cpp.o -c /home/tux/megasat/minisatip/src/ca.cpp",
+  "file": "/home/tux/megasat/minisatip/src/ca.cpp",
+  "output": "CMakeFiles/minisatip.dir/src/ca.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++  -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -include /home/tux/megasat/minisatip/build/config.h -o CMakeFiles/minisatip.dir/src/aes.cpp.o -c /home/tux/megasat/minisatip/src/aes.cpp",
+  "file": "/home/tux/megasat/minisatip/src/aes.cpp",
+  "output": "CMakeFiles/minisatip.dir/src/aes.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++  -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -include /home/tux/megasat/minisatip/build/config.h -o CMakeFiles/minisatip.dir/src/ddci.cpp.o -c /home/tux/megasat/minisatip/src/ddci.cpp",
+  "file": "/home/tux/megasat/minisatip/src/ddci.cpp",
+  "output": "CMakeFiles/minisatip.dir/src/ddci.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIC -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_main_lib.dir/src/minisatip.cpp.o -c /home/tux/megasat/minisatip/src/minisatip.cpp",
+  "file": "/home/tux/megasat/minisatip/src/minisatip.cpp",
+  "output": "CMakeFiles/test_main_lib.dir/src/minisatip.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIC -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_main_lib.dir/src/socketworks.cpp.o -c /home/tux/megasat/minisatip/src/socketworks.cpp",
+  "file": "/home/tux/megasat/minisatip/src/socketworks.cpp",
+  "output": "CMakeFiles/test_main_lib.dir/src/socketworks.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIC -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_main_lib.dir/src/stream.cpp.o -c /home/tux/megasat/minisatip/src/stream.cpp",
+  "file": "/home/tux/megasat/minisatip/src/stream.cpp",
+  "output": "CMakeFiles/test_main_lib.dir/src/stream.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIC -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_main_lib.dir/src/adapter.cpp.o -c /home/tux/megasat/minisatip/src/adapter.cpp",
+  "file": "/home/tux/megasat/minisatip/src/adapter.cpp",
+  "output": "CMakeFiles/test_main_lib.dir/src/adapter.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIC -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_main_lib.dir/src/httpc.cpp.o -c /home/tux/megasat/minisatip/src/httpc.cpp",
+  "file": "/home/tux/megasat/minisatip/src/httpc.cpp",
+  "output": "CMakeFiles/test_main_lib.dir/src/httpc.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIC -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_main_lib.dir/src/opts.cpp.o -c /home/tux/megasat/minisatip/src/opts.cpp",
+  "file": "/home/tux/megasat/minisatip/src/opts.cpp",
+  "output": "CMakeFiles/test_main_lib.dir/src/opts.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIC -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_main_lib.dir/src/utils.cpp.o -c /home/tux/megasat/minisatip/src/utils.cpp",
+  "file": "/home/tux/megasat/minisatip/src/utils.cpp",
+  "output": "CMakeFiles/test_main_lib.dir/src/utils.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIC -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_main_lib.dir/src/api/state_json.cpp.o -c /home/tux/megasat/minisatip/src/api/state_json.cpp",
+  "file": "/home/tux/megasat/minisatip/src/api/state_json.cpp",
+  "output": "CMakeFiles/test_main_lib.dir/src/api/state_json.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIC -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_main_lib.dir/src/api/variables.cpp.o -c /home/tux/megasat/minisatip/src/api/variables.cpp",
+  "file": "/home/tux/megasat/minisatip/src/api/variables.cpp",
+  "output": "CMakeFiles/test_main_lib.dir/src/api/variables.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIC -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_main_lib.dir/src/utils/dvb/dvb_support.cpp.o -c /home/tux/megasat/minisatip/src/utils/dvb/dvb_support.cpp",
+  "file": "/home/tux/megasat/minisatip/src/utils/dvb/dvb_support.cpp",
+  "output": "CMakeFiles/test_main_lib.dir/src/utils/dvb/dvb_support.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIC -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_main_lib.dir/src/utils/logging/logging.cpp.o -c /home/tux/megasat/minisatip/src/utils/logging/logging.cpp",
+  "file": "/home/tux/megasat/minisatip/src/utils/logging/logging.cpp",
+  "output": "CMakeFiles/test_main_lib.dir/src/utils/logging/logging.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIC -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_main_lib.dir/src/utils/fifo.cpp.o -c /home/tux/megasat/minisatip/src/utils/fifo.cpp",
+  "file": "/home/tux/megasat/minisatip/src/utils/fifo.cpp",
+  "output": "CMakeFiles/test_main_lib.dir/src/utils/fifo.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIC -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_main_lib.dir/src/utils/ticks.cpp.o -c /home/tux/megasat/minisatip/src/utils/ticks.cpp",
+  "file": "/home/tux/megasat/minisatip/src/utils/ticks.cpp",
+  "output": "CMakeFiles/test_main_lib.dir/src/utils/ticks.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIC -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_main_lib.dir/src/utils/uuid.cpp.o -c /home/tux/megasat/minisatip/src/utils/uuid.cpp",
+  "file": "/home/tux/megasat/minisatip/src/utils/uuid.cpp",
+  "output": "CMakeFiles/test_main_lib.dir/src/utils/uuid.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIC -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_main_lib.dir/src/dvb.cpp.o -c /home/tux/megasat/minisatip/src/dvb.cpp",
+  "file": "/home/tux/megasat/minisatip/src/dvb.cpp",
+  "output": "CMakeFiles/test_main_lib.dir/src/dvb.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIC -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_main_lib.dir/src/megasat.cpp.o -c /home/tux/megasat/minisatip/src/megasat.cpp",
+  "file": "/home/tux/megasat/minisatip/src/megasat.cpp",
+  "output": "CMakeFiles/test_main_lib.dir/src/megasat.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIC -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_main_lib.dir/src/pmt.cpp.o -c /home/tux/megasat/minisatip/src/pmt.cpp",
+  "file": "/home/tux/megasat/minisatip/src/pmt.cpp",
+  "output": "CMakeFiles/test_main_lib.dir/src/pmt.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIC -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_main_lib.dir/src/tables.cpp.o -c /home/tux/megasat/minisatip/src/tables.cpp",
+  "file": "/home/tux/megasat/minisatip/src/tables.cpp",
+  "output": "CMakeFiles/test_main_lib.dir/src/tables.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIC -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_main_lib.dir/src/dvbapi.cpp.o -c /home/tux/megasat/minisatip/src/dvbapi.cpp",
+  "file": "/home/tux/megasat/minisatip/src/dvbapi.cpp",
+  "output": "CMakeFiles/test_main_lib.dir/src/dvbapi.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIC -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_main_lib.dir/src/satipc.cpp.o -c /home/tux/megasat/minisatip/src/satipc.cpp",
+  "file": "/home/tux/megasat/minisatip/src/satipc.cpp",
+  "output": "CMakeFiles/test_main_lib.dir/src/satipc.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIC -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_main_lib.dir/src/hw_descrambler.cpp.o -c /home/tux/megasat/minisatip/src/hw_descrambler.cpp",
+  "file": "/home/tux/megasat/minisatip/src/hw_descrambler.cpp",
+  "output": "CMakeFiles/test_main_lib.dir/src/hw_descrambler.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIC -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_main_lib.dir/src/ca.cpp.o -c /home/tux/megasat/minisatip/src/ca.cpp",
+  "file": "/home/tux/megasat/minisatip/src/ca.cpp",
+  "output": "CMakeFiles/test_main_lib.dir/src/ca.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIC -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_main_lib.dir/src/aes.cpp.o -c /home/tux/megasat/minisatip/src/aes.cpp",
+  "file": "/home/tux/megasat/minisatip/src/aes.cpp",
+  "output": "CMakeFiles/test_main_lib.dir/src/aes.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIC -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_main_lib.dir/src/ddci.cpp.o -c /home/tux/megasat/minisatip/src/ddci.cpp",
+  "file": "/home/tux/megasat/minisatip/src/ddci.cpp",
+  "output": "CMakeFiles/test_main_lib.dir/src/ddci.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_adapter.dir/tests/test_adapter.cpp.o -c /home/tux/megasat/minisatip/tests/test_adapter.cpp",
+  "file": "/home/tux/megasat/minisatip/tests/test_adapter.cpp",
+  "output": "CMakeFiles/test_adapter.dir/tests/test_adapter.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_opts.dir/tests/test_opts.cpp.o -c /home/tux/megasat/minisatip/tests/test_opts.cpp",
+  "file": "/home/tux/megasat/minisatip/tests/test_opts.cpp",
+  "output": "CMakeFiles/test_opts.dir/tests/test_opts.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_ca.dir/tests/test_ca.cpp.o -c /home/tux/megasat/minisatip/tests/test_ca.cpp",
+  "file": "/home/tux/megasat/minisatip/tests/test_ca.cpp",
+  "output": "CMakeFiles/test_ca.dir/tests/test_ca.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_dvbapi.dir/tests/test_dvbapi.cpp.o -c /home/tux/megasat/minisatip/tests/test_dvbapi.cpp",
+  "file": "/home/tux/megasat/minisatip/tests/test_dvbapi.cpp",
+  "output": "CMakeFiles/test_dvbapi.dir/tests/test_dvbapi.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_pmt.dir/tests/test_pmt.cpp.o -c /home/tux/megasat/minisatip/tests/test_pmt.cpp",
+  "file": "/home/tux/megasat/minisatip/tests/test_pmt.cpp",
+  "output": "CMakeFiles/test_pmt.dir/tests/test_pmt.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_ddci.dir/tests/test_ddci.cpp.o -c /home/tux/megasat/minisatip/tests/test_ddci.cpp",
+  "file": "/home/tux/megasat/minisatip/tests/test_ddci.cpp",
+  "output": "CMakeFiles/test_ddci.dir/tests/test_ddci.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_dvb.dir/tests/test_dvb.cpp.o -c /home/tux/megasat/minisatip/tests/test_dvb.cpp",
+  "file": "/home/tux/megasat/minisatip/tests/test_dvb.cpp",
+  "output": "CMakeFiles/test_dvb.dir/tests/test_dvb.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_megasat.dir/tests/test_megasat.cpp.o -c /home/tux/megasat/minisatip/tests/test_megasat.cpp",
+  "file": "/home/tux/megasat/minisatip/tests/test_megasat.cpp",
+  "output": "CMakeFiles/test_megasat.dir/tests/test_megasat.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_minisatip.dir/tests/test_minisatip.cpp.o -c /home/tux/megasat/minisatip/tests/test_minisatip.cpp",
+  "file": "/home/tux/megasat/minisatip/tests/test_minisatip.cpp",
+  "output": "CMakeFiles/test_minisatip.dir/tests/test_minisatip.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_utils.dir/tests/test_utils.cpp.o -c /home/tux/megasat/minisatip/tests/test_utils.cpp",
+  "file": "/home/tux/megasat/minisatip/tests/test_utils.cpp",
+  "output": "CMakeFiles/test_utils.dir/tests/test_utils.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_satipc.dir/tests/test_satipc.cpp.o -c /home/tux/megasat/minisatip/tests/test_satipc.cpp",
+  "file": "/home/tux/megasat/minisatip/tests/test_satipc.cpp",
+  "output": "CMakeFiles/test_satipc.dir/tests/test_satipc.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_satipc_rtsp.dir/tests/test_satipc_rtsp.cpp.o -c /home/tux/megasat/minisatip/tests/test_satipc_rtsp.cpp",
+  "file": "/home/tux/megasat/minisatip/tests/test_satipc_rtsp.cpp",
+  "output": "CMakeFiles/test_satipc_rtsp.dir/tests/test_satipc_rtsp.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_socketworks.dir/tests/test_socketworks.cpp.o -c /home/tux/megasat/minisatip/tests/test_socketworks.cpp",
+  "file": "/home/tux/megasat/minisatip/tests/test_socketworks.cpp",
+  "output": "CMakeFiles/test_socketworks.dir/tests/test_socketworks.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_utils_dir.dir/tests/utils/test_utils_dir.cpp.o -c /home/tux/megasat/minisatip/tests/utils/test_utils_dir.cpp",
+  "file": "/home/tux/megasat/minisatip/tests/utils/test_utils_dir.cpp",
+  "output": "CMakeFiles/test_utils_dir.dir/tests/utils/test_utils_dir.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_stream.dir/tests/test_stream.cpp.o -c /home/tux/megasat/minisatip/tests/test_stream.cpp",
+  "file": "/home/tux/megasat/minisatip/tests/test_stream.cpp",
+  "output": "CMakeFiles/test_stream.dir/tests/test_stream.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_hw_descrambler.dir/tests/test_hw_descrambler.cpp.o -c /home/tux/megasat/minisatip/tests/test_hw_descrambler.cpp",
+  "file": "/home/tux/megasat/minisatip/tests/test_hw_descrambler.cpp",
+  "output": "CMakeFiles/test_hw_descrambler.dir/tests/test_hw_descrambler.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_srt.dir/tests/test_srt.cpp.o -c /home/tux/megasat/minisatip/tests/test_srt.cpp",
+  "file": "/home/tux/megasat/minisatip/tests/test_srt.cpp",
+  "output": "CMakeFiles/test_srt.dir/tests/test_srt.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_dvb_charset.dir/tests/test_dvb_charset.cpp.o -c /home/tux/megasat/minisatip/tests/test_dvb_charset.cpp",
+  "file": "/home/tux/megasat/minisatip/tests/test_dvb_charset.cpp",
+  "output": "CMakeFiles/test_dvb_charset.dir/tests/test_dvb_charset.cpp.o"
+},
+{
+  "directory": "/home/tux/megasat/minisatip/build",
+  "command": "/usr/bin/c++ -DDDCI_TEST -DDISABLE_DVBCSA -DDISABLE_NETCVCLIENT -DDISABLE_STACKTRACE -DTESTING -DVERSION=\\\"test\\\" -I/home/tux/megasat/minisatip/src -I/home/tux/megasat/minisatip/build -isystem /home/tux/megasat/minisatip/build/_deps/nlohmann_json-src/include -O2 -g -DNDEBUG -std=gnu++23 -fPIE -Wall -Wno-date-time -Wno-switch -fno-common -fno-omit-frame-pointer -Warray-bounds -pedantic-errors -Wextra -Wformat=2 -Wconversion -Wsign-conversion -Wshadow -Wnull-dereference -Werror -fsanitize=address -fsanitize=leak -o CMakeFiles/test_segmented_pool.dir/tests/test_segmented_pool.cpp.o -c /home/tux/megasat/minisatip/tests/test_segmented_pool.cpp",
+  "file": "/home/tux/megasat/minisatip/tests/test_segmented_pool.cpp",
+  "output": "CMakeFiles/test_segmented_pool.dir/tests/test_segmented_pool.cpp.o"
+}
+]

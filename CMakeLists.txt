@@ -269,6 +269,7 @@ set(MINISATIP_SOURCES
     src/utils/ticks.cpp
     src/utils/uuid.cpp
     src/dvb.cpp
+    src/megasat.cpp
     src/pmt.cpp
     src/tables.cpp
     src/dvbapi.cpp
@@ -360,6 +361,7 @@ if(BUILD_TESTING)
         tests/test_pmt.cpp
         tests/test_ddci.cpp
         tests/test_dvb.cpp
+        tests/test_megasat.cpp
         tests/test_minisatip.cpp
         tests/test_utils.cpp
 	tests/test_satipc.cpp

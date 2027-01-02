@@ -1,0 +1,18 @@
+Start testing: Jan 02 18:59 CET
+----------------------------------------------------------
+8/19 Testing: test_megasat
+8/19 Test: test_megasat
+Command: "/home/tux/megasat/minisatip/build/test_megasat"
+Directory: /home/tux/megasat/minisatip/build
+"test_megasat" start time: Jan 02 18:59 CET
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.01 sec
+----------------------------------------------------------
+Test Passed.
+"test_megasat" end time: Jan 02 18:59 CET
+"test_megasat" time elapsed: 00:00:00
+----------------------------------------------------------
+
+End testing: Jan 02 18:59 CET
